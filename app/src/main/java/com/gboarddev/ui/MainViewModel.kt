@@ -261,7 +261,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setReviewDialogVisible(visible: Boolean) {
-        _uiState.update { it.copy(isReviewDialogVisible = visible) }
+        val ctx = getApplication<Application>()
+        _uiState.update {
+            it.copy(
+                isReviewDialogVisible = visible,
+                accessibilityEnabled = FlagApplier.isAccessibilityEnabled(ctx),
+                shizukuAvailable = ShizukuHelper.isAvailable(),
+                shizukuHasPermission = ShizukuHelper.hasPermission()
+            )
+        }
     }
 
     fun confirmSnapshotAndApply() {

@@ -23,34 +23,23 @@ object GboardLauncher {
     }
 
     /**
-     * Opens Gboard's DeveloperSettingsFragment using the exact ENTER_PREF_HEADER
-     * + FRAGMENT_HEADER_PREFERENCE_KEY extras used by Gboard's SettingsActivity,
-     * with FLAG_ACTIVITY_CLEAR_TASK so an existing root Gboard settings screen
-     * cannot swallow the navigation.
+     * Verified live on Pixel 11 Pro XL (Gboard 18.8.4 beta):
+     * Uses Intent #2 from original Gboard_Dev's `openDeveloperOptionsAndExit`:
+     * omits ENTER_PREF_HEADER / FRAGMENT_HEADER_PREFERENCE_KEY (which crash with
+     * Resources$NotFoundException when resource IDs change across Gboard builds)
+     * and passes gboard_hub_open_developer_options=true + DeveloperSettingsFragment.
      */
     fun openFlagEditor(context: Context, flagToCopy: String? = null) {
         if (!flagToCopy.isNullOrBlank()) {
             copyToClipboard(context, "Gboard Flag", flagToCopy)
         }
 
-        val devHeaderResId = runCatching {
-            val res = context.packageManager.getResourcesForApplication(GboardDexParser.GBOARD_PACKAGE)
-            res.getIdentifier(
-                "settings_header_developer_options",
-                "string",
-                GboardDexParser.GBOARD_PACKAGE
-            )
-        }.getOrDefault(0)
-
         val intent = Intent().apply {
             component = ComponentName(GboardDexParser.GBOARD_PACKAGE, SETTINGS_ACTIVITY)
-            if (devHeaderResId != 0) {
-                putExtra("ENTER_PREF_HEADER", devHeaderResId)
-            }
-            putExtra("FRAGMENT_HEADER_PREFERENCE_KEY", "settings_header_developer_options>root")
-            putExtra(":settings:fragment_args_key", "gboard_hub_open_developer_options")
+            putExtra(":settings:fragment_args_key", "settings_header_developer_options>root")
             putExtra(":android:show_fragment", DEV_FRAGMENT)
             putExtra(":settings:show_fragment", DEV_FRAGMENT)
+            putExtra("gboard_hub_open_developer_options", true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }
 

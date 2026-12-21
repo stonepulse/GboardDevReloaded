@@ -1,0 +1,8 @@
+<resources>
+    <color name="ic_launcher_bg">#FF131B2E</color>
+    <color name="ic_keyblock_start">#FF85ACFF</color>
+    <color name="ic_keyblock_end">#FF507FF5</color>
+    <color name="ic_prompt_fg">#FFF3F7FF</color>
+    <color name="ic_space_bg">#FF6A94F8</color>
+    <color name="ic_circle_btn">#FFA8C4FF</color>
+</resources>

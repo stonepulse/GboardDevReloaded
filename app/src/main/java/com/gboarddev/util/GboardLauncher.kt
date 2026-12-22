@@ -13,6 +13,8 @@ object GboardLauncher {
 
     private const val SETTINGS_ACTIVITY =
         "com.google.android.apps.inputmethod.latin.preference.SettingsActivity"
+    private const val FLAG_EDITOR_FRAGMENT =
+        "com.google.android.libraries.inputmethod.flag.preference.FlagEditorFragment"
     private const val DEV_FRAGMENT =
         "com.google.android.apps.inputmethod.latin.preference.DeveloperSettingsFragment"
 
@@ -23,33 +25,51 @@ object GboardLauncher {
     }
 
     /**
-     * Verified live on Pixel 11 Pro XL (Gboard 18.8.4 beta):
-     * Uses Intent #2 from original Gboard_Dev's `openDeveloperOptionsAndExit`:
-     * omits ENTER_PREF_HEADER / FRAGMENT_HEADER_PREFERENCE_KEY (which crash with
-     * Resources$NotFoundException when resource IDs change across Gboard builds)
-     * and passes gboard_hub_open_developer_options=true + DeveloperSettingsFragment.
+     * Verified live on Pixel 11 Pro XL (Gboard 18.8.4 beta, TotalTime ~99ms):
+     * Launches FlagEditorFragment directly via settings_header_flag_editor>root,
+     * skipping the intermediate Developer options screen. Falls back to
+     * DeveloperSettingsFragment if needed.
      */
-    fun openFlagEditor(context: Context, flagToCopy: String? = null) {
+    fun openFlagEditor(
+        context: Context,
+        flagToCopy: String? = null,
+        noAnimation: Boolean = false
+    ) {
         if (!flagToCopy.isNullOrBlank()) {
             copyToClipboard(context, "Gboard Flag", flagToCopy)
         }
 
-        val intent = Intent().apply {
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or
+            if (noAnimation) Intent.FLAG_ACTIVITY_NO_ANIMATION else 0
+
+        val directIntent = Intent().apply {
             component = ComponentName(GboardDexParser.GBOARD_PACKAGE, SETTINGS_ACTIVITY)
-            putExtra(":settings:fragment_args_key", "settings_header_developer_options>root")
-            putExtra(":android:show_fragment", DEV_FRAGMENT)
-            putExtra(":settings:show_fragment", DEV_FRAGMENT)
+            putExtra(":settings:fragment_args_key", "settings_header_flag_editor>root")
+            putExtra(":android:show_fragment", FLAG_EDITOR_FRAGMENT)
+            putExtra(":settings:show_fragment", FLAG_EDITOR_FRAGMENT)
             putExtra("gboard_hub_open_developer_options", true)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            addFlags(flags)
         }
 
         runCatching {
-            context.startActivity(intent)
+            context.startActivity(directIntent)
         }.onFailure {
-            val fallback = Intent("android.settings.INPUT_METHOD_SETTINGS").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val devFallback = Intent().apply {
+                component = ComponentName(GboardDexParser.GBOARD_PACKAGE, SETTINGS_ACTIVITY)
+                putExtra(":settings:fragment_args_key", "settings_header_developer_options>root")
+                putExtra(":android:show_fragment", DEV_FRAGMENT)
+                putExtra(":settings:show_fragment", DEV_FRAGMENT)
+                putExtra("gboard_hub_open_developer_options", true)
+                addFlags(flags)
             }
-            runCatching { context.startActivity(fallback) }
+            runCatching {
+                context.startActivity(devFallback)
+            }.onFailure {
+                val sysFallback = Intent("android.settings.INPUT_METHOD_SETTINGS").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(sysFallback) }
+            }
         }
     }
 }

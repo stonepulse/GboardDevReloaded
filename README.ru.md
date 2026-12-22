@@ -4,7 +4,7 @@
   <h1>Gboard Dev Reloaded</h1>
 
   <p>
-    <strong>Недеструктивный non-root твикер живых флагов Gboard (FlagManager V5), система откатов Time Machine и каталог с OTA-базой в дизайне Material 3 Expressive (Android 13–18 / Google Pixel)</strong>
+    <strong>Недеструктивный non-root твикер живых флагов Gboard (FlagManager V5), турбо-движок (~220–305 мс), Time Machine и дизайн Material 3 Expressive (Android 12L–18 / Google Pixel)</strong>
   </p>
 
   <p>
@@ -16,11 +16,11 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/Android-13%20–%2018%20(API%2032–37)-3B76F6?style=flat-square&logo=android&logoColor=white" alt="Android 13-18" />
+    <img src="https://img.shields.io/badge/Android-12L%20–%2018%20(API%2032–37)-3B76F6?style=flat-square&logo=android&logoColor=white" alt="Android 12L-18" />
     <img src="https://img.shields.io/badge/Design-Material%203%20Expressive-68A9FF?style=flat-square" alt="Material 3 Expressive" />
     <img src="https://img.shields.io/badge/Kotlin-2.1.20%20%7C%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin Compose" />
     <img src="https://img.shields.io/badge/Режим-100%25%20Без%20Root%20(Shizuku%20%2B%20A11y)-0F9D58?style=flat-square" alt="Без Root" />
-    <a href="https://github.com/stonepulse/GboardDevReloaded/releases/latest"><img src="https://img.shields.io/badge/Release%20APK-2.5%20MB%20(R8)-1E8E3E?style=flat-square" alt="Release APK 2.5 MB" /></a>
+    <a href="https://github.com/stonepulse/GboardDevReloaded/releases/latest"><img src="https://img.shields.io/badge/Release%20APK-2.7%20MB%20(R8)-1E8E3E?style=flat-square" alt="Release APK 2.7 MB" /></a>
   </p>
 </div>
 
@@ -34,23 +34,23 @@
 
 ---
 
-Разработано и проверено на **Google Pixel 11 Pro XL (Android 18 Beta, Gboard `18.8.4 beta`)**. Приложение за ~120 мс без Root считывает через Shizuku **все 2 100+ живых флагов Gboard** со слоями `ACTIVE`, `OVERRIDE`, `PHENOTYPE` и `DEFAULT`, проверяет зависимости, сохраняет автоматические точки возврата **Time Machine** перед каждым изменением и оформлено в стиле **Material 3 Expressive** со шрифтом `Google Sans Flex` и полной локализацией **RU / EN**.
+Разработано и проверено на **Google Pixel 11 Pro XL (Android 18 Beta, Gboard `18.8.4 beta`)**. Приложение за ~120 мс без Root считывает через Shizuku **все 2 100+ живых флагов Gboard** со слоями `ACTIVE`, `OVERRIDE`, `PHENOTYPE` и `DEFAULT`, применяет изменения за **~220–305 мс на флаг** через прямой вход в `FlagEditorFragment` под нативной непрозрачной шторкой `TYPE_ACCESSIBILITY_OVERLAY`, сохраняет автоматические снимки **Time Machine** с выбором кратчайшего маршрута отката и выполнено в **Material 3 Expressive (`material3:1.5.0-alpha18`)** с вариативным шрифтом `Google Sans Flex` и полной локализацией **RU / EN**.
 
 ---
 
-## Скриншоты (Google Pixel 11 Pro XL)
+## Скриншоты (English UI — Google Pixel 11 Pro XL)
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/assets/screen_overridden.png" width="240" alt="Живые флаги и подсветка активных Override" />
+      <img src="docs/assets/screen_flags.png" width="240" alt="Каталог флагов с парящим доком, морфинг-чипами и SplitButton" />
       <br />
-      <sub><b>Живой каталог флагов</b><br />Все 2 100+ флагов, активные Override и уровни риска</sub>
+      <sub><b>Живой каталог флагов (M3 Expressive)</b><br />Полные переносимые имена, морфинг-чипы, SplitButton и парящий док</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/assets/screen_detail.png" width="240" alt="Слои значений флага (ACTIVE, OVERRIDE, PHENOTYPE, DEFAULT)" />
+      <img src="docs/assets/screen_detail.png" width="240" alt="Цветная Hero-карточка флага, сгруппированные слои и главная CTA-кнопка" />
       <br />
-      <sub><b>Слои значений и пресеты</b><br />ACTIVE / OVERRIDE / PHENOTYPE / DEFAULT + быстрые значения</sub>
+      <sub><b>Открытая карточка флага и слои</b><br />Hero-шапка в цвет статуса, сгруппированные слои и морфинг-пресеты</sub>
     </td>
     <td align="center" width="34%">
       <img src="docs/assets/screen_popular.png" width="240" alt="Популярные скрытые функции" />
@@ -60,9 +60,9 @@
   </tr>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/assets/screen_flags.png" width="240" alt="Тёмная тема, плашка BETA, кнопка поиска FAB и fast-scroller" />
+      <img src="docs/assets/screen_time_machine.png" width="240" alt="Time Machine и защищённый сброс на Default" />
       <br />
-      <sub><b>Тёмная тема — Поиск FAB и Fast Scroller</b><br />Версия Gboard BETA в шапке, сортировка Override и полоса прокрутки</sub>
+      <sub><b>Time Machine и умный откат</b><br />Авто-снимки, кратчайший маршрут и защита полного сброса</sub>
     </td>
     <td align="center" width="33%">
       <img src="docs/assets/screen_diff.png" width="240" alt="Информация об установленном Gboard и сравнение версий" />
@@ -70,9 +70,9 @@
       <sub><b>Сборка Gboard и Diff версий</b><br />Версия, канал, номер сборки, источник, процесс и Watchlist</sub>
     </td>
     <td align="center" width="34%">
-      <img src="docs/assets/screen_settings.png" width="240" alt="Настройки, статус служб, выбор языка и переключатель иконки" />
+      <img src="docs/assets/screen_settings.png" width="240" alt="Сгруппированные настройки, переключатели языка и иконки" />
       <br />
-      <sub><b>Настройки, язык и статус служб</b><br />Индикация Shizuku/Accessibility, RU/EN, иконки и OTA-база</sub>
+      <sub><b>Групповые настройки и службы</b><br />Индикация Shizuku/Accessibility, ConnectedButtonGroup и OTA</sub>
     </td>
   </tr>
 </table>
@@ -81,13 +81,12 @@
 
 ## Ключевые возможности и преимущества
 
-- **Живое чтение `FlagManager (V5)` без Root (~120 мс через Shizuku):** при каждом открытии приложение считывает все **2 100+ флагов** работающего Gboard и показывает реальную таблицу слоёв: `ACTIVE (действует сейчас)`, `OVERRIDE (ручной)` с кнопкой сброса оверрайда, `PHENOTYPE (сервер Google)`, `DEFAULT (в коде APK)` и `SYSTEM / OEM`.
-- **Транзакционная очередь и верхняя кнопка статуса:** изменения собираются в очередь с цветовой индикацией до применения (`Применить (N)`) и после применения (`Применено`) и окном ревью со списком всех правок и способом применения.
-- **Time Machine и защищённый сброс на Default:** перед каждым применением автоматически снимается слепок всех текущих `OVERRIDE`. Откат к любой точке вычисляет минимальную дельту изменений, а полный сброс всех флагов на заводские значения защищён двухэтапным подтверждением с авто-бэкапом.
-- **Встроенное авто-применение без Root:** опциональная служба `AccessibilityService` автоматически управляет `Flag Editor` Gboard (`Edit`, ввод значений, удаление `OVERRIDE`, `Clear all overrides`), перезапускает клавиатуру через Shizuku и возвращает обратно в приложение.
-- **Двухслойная база знаний с OTA ([stonepulse/gboard-flags-db](https://github.com/stonepulse/gboard-flags-db)):** встроенная оффлайн-база на 2 124 флага в 8 разделах (*Трекпад и курсор*, *Writing Tools и AI*, *Rambler и голос*, *Темы, клавиши и вид*, *Ввод и автоисправление*, *Эмодзи и буфер*, *Эксперименты*, *Система*), кликабельная перелинковка зависимостей, личные заметки и обновление по сети с `ETag`.
-- **Умный поиск, Fast Scroller и Diff версий:** плавающая кнопка поиска FAB (по названию или названию + описанию), автоматическая сортировка изменённых флагов наверх по алфавиту, перетаскиваемая полоса прокрутки с пузырём-индексом, полная карточка сборки Gboard (`BETA / RELEASE / ALPHA`), сравнение версий и Watchlist.
-- **Material 3 Expressive и размер `2.5 МБ`:** вариативный шрифт Pixel `Google Sans Flex`, семантическая цветовая дифференциация (`Безопасно` / `Осторожно` / `Опасно`, `Verified` / `Auto`, цветные `Quick Presets`), нативный выбор языка (`Системный / Русский / English`) и две минимал-иконки (`Dev Prompt >_` и `Tweak Sliders`) с Light/Dark палитрой в компактном R8-APK весом **2.5 МБ**.
+- **Живое чтение `FlagManager (V5)` без Root (~120 мс через Shizuku):** считывает все **2 100+ флагов** работающего Gboard с реальными слоями (`ACTIVE`, `OVERRIDE`, `PHENOTYPE`, `DEFAULT`, `SYSTEM / OEM`), pull-to-refresh с M3E `ContainedLoadingIndicator` и оффлайн-режимом.
+- **Турбо-движок применения (~220–305 мс на флаг) + бесшовная шторка:** прямой запуск `FlagEditorFragment` (~99 мс), точный regex-поиск `^flagId$`, событийный автомат без искусственных задержек, структурные языконезависимые селекторы, мгновенный `Clear all overrides` и лёгкая pure-View шторка `TYPE_ACCESSIBILITY_OVERLAY` в цветах Material You.
+- **Time Machine и планировщик кратчайшего пути:** автоматический снимок перед каждым применением. При откате автоматически выбирается самый быстрый маршрут — точечная дельта (`DELTA`) или один сброс + накатка целевых флагов (`CLEAR_ALL_AND_REPLAY`) — с оценкой времени и автопроверкой через Shizuku. Полный сброс защищён двухэтапным подтверждением.
+- **Настоящий Material 3 Expressive (`material3:1.5.0-alpha18`):** `MaterialExpressiveTheme`, `MotionScheme.expressive()` (точные пружины Spatial и Effects), морфинг-чипы `ExpressiveMorphChip`, связанные группы `ConnectedMorphButtonGroup`, парящий док `ExpressiveFloatingNavDock`, составная кнопка `ExpressiveActionSplitButton`, сгруппированные карточки (`24dp` / `4dp`), выделенные главные кнопки действий `ExpressiveHeroActionButton`, `Google Sans Flex` с `grade = -25` в тёмной теме и Predictive Back.
+- **База знаний с OTA ([stonepulse/gboard-flags-db](https://github.com/stonepulse/gboard-flags-db)):** встроенная база на 2 124+ флага в 8 разделах с перелинковкой зависимостей, личными заметками и `ETag`-обновлением по сети.
+- **Совместимость Android 12L–18 (`2.7 МБ`):** `minSdk = 32` (**Android 12L+**). Динамические цвета Material You работают на всех поддерживаемых версиях; переключение языка внутри приложения — с Android 13+ (на 12L используется системный язык); Predictive Back — с Android 14+; вне Pixel шрифт плавно откатывается на системный sans-serif.
 
 ---
 

@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.4.0 — Authentic Material 3 Expressive Redesign (2026-12-22)
+
+- **Upgraded to `androidx.compose.material3:material3:1.5.0-alpha18`:** Compatible with `AGP 8.9.1` and `compileSdk = 36` while unlocking full M3 Expressive APIs (`MaterialExpressiveTheme`, `MotionScheme.expressive()`, `ContainedLoadingIndicator`, `PullToRefreshDefaults.LoadingIndicator`).
+- **Exact M3E Tokens, Springs & Typography (`Theme.kt`):** Added `M3ETokens` (10-step corner scale, optical nesting formula, grouped card shape helper, exact expressive Spatial & Effects spring specs), `M3EEmphasizedTypography`, and negative dark-mode `FontVariation.grade(-25)` for `GoogleSansFlex`.
+- **Modular M3E Components (`ExpressiveComponents.kt`):** Added `ExpressiveMorphChip`, `ConnectedMorphButtonGroup`, `ExpressiveFloatingNavDock`, TopAppBar `ExpressiveActionSplitButton`, `ExpressiveHeroActionButton` (clear high-emphasis primary CTA hierarchy across every screen, card, and dialog), `ExpressiveLoadingBadge`, and `ExpressiveGroupedItemSurface`.
+- **Full Flag Name Wrapping & Audit:** Removed single-line ellipsis truncation on flag IDs in the main list so full names wrap cleanly with consistent typography; hoisted `SemanticPalette` via `CompositionLocalProvider`; enabled Android 14+ Predictive Back; updated stale hardcoded counts and achieved 0 Kotlin compiler warnings.
+- **Refreshed English Screenshots & Compact Release APK:** `2.7 MB` signed R8 release APK (`2,833,446` bytes, Signature Scheme v3 verified).
+
+## v2.3.0 — Turbo Non-Root Engine & Overlay Curtain (2026-12-22)
+
+- **Direct `FlagEditorFragment` Launch (`GboardLauncher.kt`):** Opens `FlagEditorFragment` directly (~99 ms) via `settings_header_flag_editor>root` with fallback to `DeveloperSettingsFragment`.
+- **Seamless Material You Overlay (`ApplyingOverlayController.kt`):** Pure-View opaque `TYPE_ACCESSIBILITY_OVERLAY` progress curtain (< 6 KB APK impact) hiding Gboard UI during apply and restore operations.
+- **Zero-Debounce Event-Driven Engine (`GboardAccessibilityService.kt`):** Exact regex search (`^flagId$`), multi-window lookup, structural language-independent selectors, and instant dialog-free `Clear all overrides`. Measured live on Pixel 11 Pro XL: **305 ms** to set a boolean flag, **217 ms** to clear an override (~7x faster than v2.2.1).
+- **Smart Time Machine Restore Planner (`TimeMachineManager.kt`):** Automatically compares `DELTA` vs `CLEAR_ALL_AND_REPLAY` and picks the fastest restore route with duration estimate.
+- **Color-Matched Open Flag Card:** Added matching drag handle color and tonal Hero Card header with top accent bar in `FlagDetailSheet`.
+
 ## v2.2.1 — Auto-Apply Hotfix (2026-12-22)
 
 - **Fixed Developer Options launch intent (`GboardLauncher.kt`):** Removed hardcoded `ENTER_PREF_HEADER` / `FRAGMENT_HEADER_PREFERENCE_KEY` (`0x7f150b4b`) which crashed Gboard `18.8.4 beta`'s `SettingsActivity` with `Resources$NotFoundException`. Uses verified Intent #2 from original `Gboard_Dev` (`:settings:fragment_args_key`, `:settings:show_fragment`, `:android:show_fragment`, `gboard_hub_open_developer_options = true`).

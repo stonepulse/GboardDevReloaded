@@ -323,7 +323,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun markAppliedAndRefresh() {
         viewModelScope.launch {
             _uiState.update { it.copy(pendingActions = emptyList(), justAppliedHighlight = true) }
-            delay(500L)
+            delay(150L)
             refreshAll(showLoader = false)
             delay(4000L)
             _uiState.update { it.copy(justAppliedHighlight = false) }
@@ -416,13 +416,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun computeRestoreDelta(snap: TimeMachineSnapshot): List<PendingFlagAction> =
         timeMachine.computeRestoreDelta(snap, _uiState.value.allFlags)
 
+    fun computeOptimalRestorePlan(snap: TimeMachineSnapshot): TimeMachineManager.RestorePlan =
+        timeMachine.computeOptimalRestorePlan(snap, _uiState.value.allFlags)
+
     fun confirmRestoreSnapshot(snap: TimeMachineSnapshot) {
-        val delta = computeRestoreDelta(snap)
+        val plan = computeOptimalRestorePlan(snap)
         _uiState.update {
             it.copy(
                 activeRestoreTarget = null,
-                pendingActions = delta,
-                isReviewDialogVisible = delta.isNotEmpty()
+                pendingActions = plan.actions,
+                isReviewDialogVisible = plan.actions.isNotEmpty()
             )
         }
     }

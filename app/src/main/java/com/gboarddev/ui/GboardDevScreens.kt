@@ -1,10 +1,13 @@
 package com.gboarddev.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,11 +49,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,8 +59,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -66,8 +66,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -76,6 +81,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -94,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gboarddev.R
+import com.gboarddev.data.db.TimeMachineManager
 import com.gboarddev.data.dex.GboardDexParser
 import com.gboarddev.data.model.FlagCategory
 import com.gboarddev.data.model.FlagDiffResult
@@ -103,7 +110,16 @@ import com.gboarddev.data.model.KnowledgeSource
 import com.gboarddev.data.model.PendingFlagAction
 import com.gboarddev.data.model.PopularFeature
 import com.gboarddev.data.model.TimeMachineSnapshot
+import com.gboarddev.ui.components.ConnectedMorphButtonGroup
+import com.gboarddev.ui.components.ExpressiveActionSplitButton
+import com.gboarddev.ui.components.ExpressiveFloatingNavDock
+import com.gboarddev.ui.components.ExpressiveGroupedItemSurface
+import com.gboarddev.ui.components.ExpressiveHeroActionButton
+import com.gboarddev.ui.components.ExpressiveLoadingBadge
+import com.gboarddev.ui.components.ExpressiveMorphChip
 import com.gboarddev.ui.icons.AppIcons
+import com.gboarddev.ui.theme.LocalM3EEmphasizedTypography
+import com.gboarddev.ui.theme.M3ETokens
 import com.gboarddev.util.AppLanguage
 import com.gboarddev.util.FlagApplier
 import com.gboarddev.util.GboardLauncher
@@ -136,11 +152,16 @@ private data class SemanticPalette(
     val topAppliedAfterFg: Color
 )
 
+private val LocalSemanticPalette = staticCompositionLocalOf<SemanticPalette?> { null }
+
 @Composable
 private fun rememberSemanticPalette(): SemanticPalette {
+    LocalSemanticPalette.current?.let { return it }
     val dark = isSystemInDarkTheme()
-    return remember(dark) {
-        if (dark) {
+    return remember(dark) { buildSemanticPalette(dark) }
+}
+
+private fun buildSemanticPalette(dark: Boolean): SemanticPalette = if (dark) {
             SemanticPalette(
                 safeBg = Color(0xFF143D24),
                 safeFg = Color(0xFF81C995),
@@ -187,16 +208,42 @@ private fun rememberSemanticPalette(): SemanticPalette {
                 topAppliedAfterFg = Color(0xFFFFFFFF)
             )
         }
+
+private data class FlagVisualTone(
+    val accent: Color,
+    val containerBg: Color,
+    val contentFg: Color
+)
+
+private fun resolveFlagVisualTone(
+    flag: GboardFlag,
+    pendingAction: PendingFlagAction?,
+    palette: SemanticPalette
+): FlagVisualTone {
+    val risk = flag.riskLevel()
+    return when {
+        pendingAction != null -> FlagVisualTone(palette.pendingBorder, palette.pendingBg, palette.pendingFg)
+        flag.isOverriddenInGboard -> FlagVisualTone(palette.overrideBorder, palette.overrideBg, palette.overrideFg)
+        risk == FlagRiskLevel.DANGEROUS -> FlagVisualTone(palette.dangerFg, palette.dangerBg, palette.dangerFg)
+        risk == FlagRiskLevel.SAFE -> FlagVisualTone(palette.safeFg, palette.safeBg, palette.safeFg)
+        else -> FlagVisualTone(palette.cautionFg, palette.cautionBg, palette.cautionFg)
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun GboardDevApp(vm: MainViewModel = viewModel()) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val palette = rememberSemanticPalette()
+    val emph = LocalM3EEmphasizedTypography.current
     val flagsListState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var isPullRefreshing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.diagnostics.lastSyncedAtMillis) {
+        if (isPullRefreshing) isPullRefreshing = false
+    }
 
     val isListScrolled by remember {
         derivedStateOf {
@@ -205,224 +252,237 @@ fun GboardDevApp(vm: MainViewModel = viewModel()) {
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            state.gboardInfo?.let { gb ->
-                                GboardChannelBadge(channel = gb.channel, palette = palette)
-                            }
-                        }
-                        val versionPrefix = state.gboardInfo?.let { "Gboard ${it.shortVersion} • " }.orEmpty()
-                        val sub = if (state.diagnostics.isLiveFromShizuku) {
-                            versionPrefix + stringResource(
-                                R.string.status_live_shizuku,
-                                state.diagnostics.totalFlags,
-                                state.diagnostics.activeOverridesCount
-                            )
-                        } else {
-                            versionPrefix + stringResource(R.string.status_offline_cache, state.allFlags.size)
-                        }
-                        Text(
-                            text = sub,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (state.diagnostics.isLiveFromShizuku) palette.safeFg
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                actions = {
-                    // Informative top text button with color differentiation BEFORE and AFTER apply
-                    val hasPending = state.pendingActions.isNotEmpty()
-                    val btnColors = when {
-                        hasPending -> ButtonDefaults.buttonColors(
-                            containerColor = palette.topApplyBeforeBg,
-                            contentColor = palette.topApplyBeforeFg
-                        )
-                        state.justAppliedHighlight -> ButtonDefaults.buttonColors(
-                            containerColor = palette.topAppliedAfterBg,
-                            contentColor = palette.topAppliedAfterFg
-                        )
-                        else -> ButtonDefaults.filledTonalButtonColors()
-                    }
-                    val btnLabel = when {
-                        hasPending -> stringResource(R.string.top_btn_apply, state.pendingActions.size)
-                        state.justAppliedHighlight -> stringResource(R.string.top_btn_applied)
-                        else -> stringResource(R.string.top_btn_refresh)
-                    }
+    val appBarBg by animateColorAsState(
+        targetValue = if (isListScrolled && state.selectedTab == MainTab.CATEGORIES) {
+            MaterialTheme.colorScheme.surfaceContainer
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        animationSpec = M3ETokens.defaultEffects(),
+        label = "topBarBg"
+    )
 
-                    Button(
-                        onClick = { vm.setReviewDialogVisible(true) },
-                        colors = btnColors,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier.padding(end = 10.dp)
-                    ) {
-                        Text(
-                            text = btnLabel,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1
-                        )
-                    }
-                }
-            )
-        },
-        floatingActionButton = {
-            if (state.selectedTab == MainTab.CATEGORIES && !state.isLoading) {
-                FloatingActionButton(
-                    onClick = { vm.setSearchOpen(!state.isSearchOpen) },
-                    shape = RoundedCornerShape(18.dp),
-                    containerColor = if (state.isSearchOpen) MaterialTheme.colorScheme.tertiaryContainer
-                    else MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = if (state.isSearchOpen) MaterialTheme.colorScheme.onTertiaryContainer
-                    else MaterialTheme.colorScheme.onPrimaryContainer
-                ) {
-                    if (state.isSearchOpen) {
-                        Text("✕", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    } else {
-                        Icon(
-                            imageVector = AppIcons.Search,
-                            contentDescription = stringResource(R.string.search_fab_desc)
-                        )
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            NavigationBar {
-                MainTab.entries.forEach { tab ->
-                    val label = stringResource(tab.titleRes)
-                    NavigationBarItem(
-                        selected = state.selectedTab == tab,
-                        onClick = { vm.selectTab(tab) },
-                        icon = {
-                            Icon(
-                                imageVector = when (tab) {
-                                    MainTab.CATEGORIES -> AppIcons.VisualTweaks
-                                    MainTab.POPULAR -> AppIcons.Popular
-                                    MainTab.DIFF -> AppIcons.Diff
-                                    MainTab.TIME_MACHINE -> AppIcons.Backup
-                                    MainTab.SETTINGS -> AppIcons.Settings
-                                },
-                                contentDescription = label
-                            )
-                        },
-                        label = {
+    val fabCorner by animateDpAsState(
+        targetValue = if (state.isSearchOpen) 28.dp else M3ETokens.CornerLarge,
+        animationSpec = M3ETokens.fastSpatial(),
+        label = "fabCorner"
+    )
+
+    CompositionLocalProvider(LocalSemanticPalette provides palette) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = appBarBg,
+                        scrolledContainerColor = appBarBg
+                    ),
+                    title = {
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.app_name),
+                                    style = emph.titleLargeEmphasized,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                state.gboardInfo?.let { gb ->
+                                    GboardChannelBadge(channel = gb.channel, palette = palette)
+                                }
+                            }
+                            val versionPrefix = state.gboardInfo?.let { "Gboard ${it.shortVersion} • " }.orEmpty()
+                            val sub = if (state.diagnostics.isLiveFromShizuku) {
+                                versionPrefix + stringResource(
+                                    R.string.status_live_shizuku,
+                                    state.diagnostics.totalFlags,
+                                    state.diagnostics.activeOverridesCount
+                                )
+                            } else {
+                                versionPrefix + stringResource(R.string.status_offline_cache, state.allFlags.size)
+                            }
                             Text(
-                                text = label,
+                                text = sub,
                                 style = MaterialTheme.typography.labelMedium,
+                                color = if (state.diagnostics.isLiveFromShizuku) palette.safeFg
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                    )
-                }
-            }
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            // Playground is shown ONLY on the first tab (Flags / Categories)
-            if (state.selectedTab == MainTab.CATEGORIES) {
-                CollapsiblePlaygroundBar(
-                    text = state.playgroundText,
-                    onTextChange = vm::updatePlaygroundText,
-                    isScrolledCompact = isListScrolled
-                )
-            }
+                    },
+                    actions = {
+                        val hasPending = state.pendingActions.isNotEmpty()
+                        val (btnBg, btnFg) = when {
+                            hasPending -> palette.topApplyBeforeBg to palette.topApplyBeforeFg
+                            state.justAppliedHighlight -> palette.topAppliedAfterBg to palette.topAppliedAfterFg
+                            else -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                        }
+                        val btnLabel = when {
+                            hasPending -> stringResource(R.string.top_btn_apply, state.pendingActions.size)
+                            state.justAppliedHighlight -> stringResource(R.string.top_btn_applied)
+                            else -> stringResource(R.string.top_btn_refresh)
+                        }
 
-            if (state.isLoading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            stringResource(R.string.analyzing_dex),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ExpressiveActionSplitButton(
+                            label = btnLabel,
+                            containerColor = btnBg,
+                            contentColor = btnFg,
+                            hasPending = hasPending,
+                            onPrimaryClick = { vm.setReviewDialogVisible(true) },
+                            onRereadLive = { vm.refreshAll(showLoader = false) },
+                            onRestartGboard = { vm.restartGboardViaShizuku() },
+                            onClearQueue = { vm.clearPendingQueue() }
                         )
                     }
+                )
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = innerPadding.calculateTopPadding())
+            ) {
+                // Playground is shown ONLY on the first tab (Flags / Categories)
+                if (state.selectedTab == MainTab.CATEGORIES) {
+                    CollapsiblePlaygroundBar(
+                        text = state.playgroundText,
+                        onTextChange = vm::updatePlaygroundText,
+                        isScrolledCompact = isListScrolled
+                    )
                 }
-            } else {
-                when (state.selectedTab) {
-                    MainTab.CATEGORIES -> CategoriesScreen(
-                        state = state,
-                        listState = flagsListState,
-                        onSearchChange = vm::updateSearch,
-                        onSearchNameOnlyChange = vm::setSearchNameOnly,
-                        onCloseSearch = { vm.setSearchOpen(false) },
-                        onCategorySelect = vm::selectCategory,
-                        onSpecialFilterSelect = vm::selectSpecialFilter,
-                        onFlagClick = vm::openFlagDetail
-                    )
-                    MainTab.POPULAR -> PopularFeaturesScreen(
-                        features = state.popularFeatures,
-                        onOpenFlag = vm::openFlagById,
-                        onStageFeature = vm::stagePopularFeature
-                    )
-                    MainTab.DIFF -> DiffScreen(
-                        gboardInfo = state.gboardInfo,
-                        diff = state.latestDiff,
-                        snapshotsCount = state.snapshots.size,
-                        watchlistPatterns = state.watchlistPatterns,
-                        onAddWatchPattern = vm::addWatchPattern,
-                        onRemoveWatchPattern = vm::removeWatchPattern,
-                        onFlagClick = vm::openFlagById,
-                        onRefresh = { vm.refreshAll(showLoader = false) }
-                    )
-                    MainTab.TIME_MACHINE -> TimeMachineScreen(
-                        snapshots = state.timeMachineSnapshots,
-                        liveOverridesCount = state.diagnostics.activeOverridesCount,
-                        onCreateSnapshot = vm::createManualSnapshot,
-                        onRequestRestore = vm::openRestoreConfirmation,
-                        onRequestResetAll = { vm.setResetAllDialogVisible(true) },
-                        onExportSnapshot = { snap ->
-                            GboardLauncher.copyToClipboard(
-                                context,
-                                "Time Machine JSON",
-                                vm.exportTimeMachineJson(snap)
+
+                if (state.isLoading) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            ExpressiveLoadingBadge(size = 56.dp)
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                stringResource(R.string.analyzing_dex),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                } else {
+                    AnimatedContent(
+                        targetState = state.selectedTab,
+                        transitionSpec = {
+                            fadeIn(M3ETokens.defaultEffects()) togetherWith fadeOut(M3ETokens.defaultEffects())
                         },
-                        onDeleteSnapshot = vm::deleteTimeMachineSnapshot
-                    )
-                    MainTab.SETTINGS -> SettingsScreen(
-                        shizukuAvailable = state.shizukuAvailable,
-                        shizukuHasPermission = state.shizukuHasPermission,
-                        accessibilityEnabled = state.accessibilityEnabled,
-                        isMinimalIcon = state.isMinimalIcon,
-                        appLanguage = state.appLanguage,
-                        kbUpdatedAt = state.kbUpdatedAt,
-                        kbSyncStatus = state.kbSyncStatus,
-                        isSyncingKb = state.isSyncingKb,
-                        otaUrl = state.otaUrl,
-                        onOpenAccessibilitySettings = { FlagApplier.openAccessibilitySettings(context) },
-                        onSwitchIconStyle = vm::switchIconStyle,
-                        onSelectLanguage = vm::setAppLanguage,
-                        onRefreshShizuku = vm::refreshShizukuStatus,
-                        onRestartGboard = vm::restartGboardViaShizuku,
-                        onSyncKb = vm::syncKnowledgeBase,
-                        onClearNotes = vm::clearAllUserNotes
+                        label = "tabContent",
+                        modifier = Modifier.weight(1f)
+                    ) { tab ->
+                        when (tab) {
+                            MainTab.CATEGORIES -> CategoriesScreen(
+                                state = state,
+                                listState = flagsListState,
+                                isRefreshing = isPullRefreshing,
+                                onRefresh = {
+                                    isPullRefreshing = true
+                                    vm.refreshAll(showLoader = false)
+                                },
+                                onSearchChange = vm::updateSearch,
+                                onSearchNameOnlyChange = vm::setSearchNameOnly,
+                                onCloseSearch = { vm.setSearchOpen(false) },
+                                onCategorySelect = vm::selectCategory,
+                                onSpecialFilterSelect = vm::selectSpecialFilter,
+                                onFlagClick = vm::openFlagDetail
+                            )
+                            MainTab.POPULAR -> PopularFeaturesScreen(
+                                features = state.popularFeatures,
+                                onOpenFlag = vm::openFlagById,
+                                onStageFeature = vm::stagePopularFeature
+                            )
+                            MainTab.DIFF -> DiffScreen(
+                                gboardInfo = state.gboardInfo,
+                                diff = state.latestDiff,
+                                snapshotsCount = state.snapshots.size,
+                                watchlistPatterns = state.watchlistPatterns,
+                                onAddWatchPattern = vm::addWatchPattern,
+                                onRemoveWatchPattern = vm::removeWatchPattern,
+                                onFlagClick = vm::openFlagById,
+                                onRefresh = { vm.refreshAll(showLoader = false) }
+                            )
+                            MainTab.TIME_MACHINE -> TimeMachineScreen(
+                                snapshots = state.timeMachineSnapshots,
+                                liveOverridesCount = state.diagnostics.activeOverridesCount,
+                                onCreateSnapshot = vm::createManualSnapshot,
+                                onRequestRestore = vm::openRestoreConfirmation,
+                                onRequestResetAll = { vm.setResetAllDialogVisible(true) },
+                                onExportSnapshot = { snap ->
+                                    GboardLauncher.copyToClipboard(
+                                        context,
+                                        "Time Machine JSON",
+                                        vm.exportTimeMachineJson(snap)
+                                    )
+                                },
+                                onDeleteSnapshot = vm::deleteTimeMachineSnapshot
+                            )
+                            MainTab.SETTINGS -> SettingsScreen(
+                                shizukuAvailable = state.shizukuAvailable,
+                                shizukuHasPermission = state.shizukuHasPermission,
+                                accessibilityEnabled = state.accessibilityEnabled,
+                                isMinimalIcon = state.isMinimalIcon,
+                                appLanguage = state.appLanguage,
+                                kbUpdatedAt = state.kbUpdatedAt,
+                                kbSyncStatus = state.kbSyncStatus,
+                                isSyncingKb = state.isSyncingKb,
+                                otaUrl = state.otaUrl,
+                                onOpenAccessibilitySettings = { FlagApplier.openAccessibilitySettings(context) },
+                                onSwitchIconStyle = vm::switchIconStyle,
+                                onSelectLanguage = vm::setAppLanguage,
+                                onRefreshShizuku = vm::refreshShizukuStatus,
+                                onRestartGboard = vm::restartGboardViaShizuku,
+                                onSyncKb = vm::syncKnowledgeBase,
+                                onClearNotes = vm::clearAllUserNotes
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Morphing Search FAB floating cleanly above the bottom dock on the Flags tab
+        if (state.selectedTab == MainTab.CATEGORIES && !state.isLoading) {
+            FloatingActionButton(
+                onClick = { vm.setSearchOpen(!state.isSearchOpen) },
+                shape = RoundedCornerShape(fabCorner),
+                containerColor = if (state.isSearchOpen) MaterialTheme.colorScheme.tertiaryContainer
+                else MaterialTheme.colorScheme.primaryContainer,
+                contentColor = if (state.isSearchOpen) MaterialTheme.colorScheme.onTertiaryContainer
+                else MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = 110.dp)
+            ) {
+                if (state.isSearchOpen) {
+                    Text("✕", style = emph.titleMediumEmphasized)
+                } else {
+                    Icon(
+                        imageVector = AppIcons.Search,
+                        contentDescription = stringResource(R.string.search_fab_desc)
                     )
                 }
             }
         }
+
+        // Floating M3 Expressive navigation dock
+        ExpressiveFloatingNavDock(
+            selectedTab = state.selectedTab,
+            onSelectTab = vm::selectTab,
+            onReselectCurrentTab = { tab ->
+                if (tab == MainTab.CATEGORIES) {
+                    scope.launch { flagsListState.animateScrollToItem(0) }
+                }
+            },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
     }
 
     // Top Apply / Sync Confirmation Popup Modal
@@ -447,12 +507,12 @@ fun GboardDevApp(vm: MainViewModel = viewModel()) {
     // Time Machine One-Action Restore Confirmation Dialog
     val restoreTarget = state.activeRestoreTarget
     if (restoreTarget != null) {
-        val delta = remember(restoreTarget, state.allFlags) {
-            vm.computeRestoreDelta(restoreTarget)
+        val plan = remember(restoreTarget, state.allFlags) {
+            vm.computeOptimalRestorePlan(restoreTarget)
         }
         TimeMachineRestoreDialog(
             snapshot = restoreTarget,
-            delta = delta,
+            plan = plan,
             onConfirm = { vm.confirmRestoreSnapshot(restoreTarget) },
             onDismiss = { vm.openRestoreConfirmation(null) }
         )
@@ -469,10 +529,28 @@ fun GboardDevApp(vm: MainViewModel = viewModel()) {
     val activeFlag = state.activeFlagDetail
     if (activeFlag != null) {
         val pendingForFlag = state.pendingActions.find { it.flagId == activeFlag.id }
+        val tone = resolveFlagVisualTone(activeFlag, pendingForFlag, palette)
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { vm.openFlagDetail(null) },
-            sheetState = sheetState
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = M3ETokens.CornerExtraLarge, topEnd = M3ETokens.CornerExtraLarge),
+            dragHandle = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .width(52.dp)
+                            .height(5.dp),
+                        shape = CircleShape,
+                        color = tone.accent
+                    ) {}
+                }
+            }
         ) {
             FlagDetailSheet(
                 flag = activeFlag,
@@ -512,13 +590,8 @@ private fun CollapsiblePlaygroundBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp)
-                .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ),
-            shape = MaterialTheme.shapes.large,
+                .animateContentSize(animationSpec = M3ETokens.defaultSpatial()),
+            shape = RoundedCornerShape(M3ETokens.CornerLargeIncreased),
             color = MaterialTheme.colorScheme.surfaceContainerHigh
         ) {
             Row(
@@ -664,8 +737,11 @@ private fun ApplyReviewDialog(
                 }
 
                 pending.forEach { act ->
+                    val isClearAll = act.isClearAllOverrides
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = palette.pendingBg)
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isClearAll) palette.dangerBg else palette.pendingBg
+                        )
                     ) {
                         Row(
                             modifier = Modifier
@@ -676,18 +752,23 @@ private fun ApplyReviewDialog(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    act.flagId,
-                                    fontFamily = FontFamily.Monospace,
+                                    text = if (isClearAll) {
+                                        stringResource(R.string.clear_all_action_label)
+                                    } else {
+                                        act.flagId
+                                    },
+                                    fontFamily = if (isClearAll) FontFamily.Default else FontFamily.Monospace,
                                     fontWeight = FontWeight.SemiBold,
+                                    color = if (isClearAll) palette.dangerFg else MaterialTheme.colorScheme.onSurface,
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                                 Text(
-                                    text = if (act.isClearOverride) {
-                                        "${act.currentValue} → ${stringResource(R.string.clear_override_action)}"
-                                    } else {
-                                        "${act.currentValue} → ${act.newValue}"
+                                    text = when {
+                                        isClearAll -> act.currentValue
+                                        act.isClearOverride -> "${act.currentValue} → ${stringResource(R.string.clear_override_action)}"
+                                        else -> "${act.currentValue} → ${act.newValue}"
                                     },
-                                    color = palette.pendingFg,
+                                    color = if (isClearAll) palette.dangerFg else palette.pendingFg,
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
@@ -704,8 +785,19 @@ private fun ApplyReviewDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onConfirmApply) {
-                Text(stringResource(R.string.review_confirm_btn))
+            Button(
+                onClick = onConfirmApply,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.topApplyBeforeBg,
+                    contentColor = palette.topApplyBeforeFg
+                ),
+                modifier = Modifier.height(44.dp)
+            ) {
+                Text(
+                    stringResource(R.string.review_confirm_btn),
+                    style = LocalM3EEmphasizedTypography.current.labelLargeEmphasized
+                )
             }
         },
         dismissButton = {
@@ -738,10 +830,13 @@ private fun GboardChannelBadge(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CategoriesScreen(
     state: MainUiState,
     listState: LazyListState,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
     onSearchChange: (String) -> Unit,
     onSearchNameOnlyChange: (Boolean) -> Unit,
     onCloseSearch: () -> Unit,
@@ -826,19 +921,15 @@ private fun CategoriesScreen(
                         singleLine = true,
                         shape = MaterialTheme.shapes.large
                     )
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = !state.searchNameOnly,
-                            onClick = { onSearchNameOnlyChange(false) },
-                            label = { Text(stringResource(R.string.search_scope_both)) }
-                        )
-                        FilterChip(
-                            selected = state.searchNameOnly,
-                            onClick = { onSearchNameOnlyChange(true) },
-                            label = { Text(stringResource(R.string.search_scope_name_only)) }
-                        )
-                    }
+                    Spacer(Modifier.height(8.dp))
+                    ConnectedMorphButtonGroup(
+                        options = listOf(
+                            false to stringResource(R.string.search_scope_both),
+                            true to stringResource(R.string.search_scope_name_only)
+                        ),
+                        selected = state.searchNameOnly,
+                        onSelect = onSearchNameOnlyChange
+                    )
                 }
             }
         }
@@ -847,33 +938,37 @@ private fun CategoriesScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (state.pendingActions.isNotEmpty()) {
-                FilterChip(
+                ExpressiveMorphChip(
+                    label = stringResource(R.string.pending_filter, state.pendingActions.size),
                     selected = state.specialFilter == SpecialFilter.PENDING,
                     onClick = { onSpecialFilterSelect(SpecialFilter.PENDING) },
-                    label = { Text(stringResource(R.string.pending_filter, state.pendingActions.size)) }
+                    selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    selectedContentColor = MaterialTheme.colorScheme.onTertiaryContainer
                 )
             }
-            FilterChip(
+            ExpressiveMorphChip(
+                label = stringResource(R.string.all_flags, state.allFlags.size),
                 selected = state.specialFilter == SpecialFilter.NONE && state.selectedCategory == null,
-                onClick = { onCategorySelect(null) },
-                label = { Text(stringResource(R.string.all_flags, state.allFlags.size)) }
+                onClick = { onCategorySelect(null) }
             )
             if (overriddenCount > 0) {
-                FilterChip(
+                ExpressiveMorphChip(
+                    label = stringResource(R.string.overridden_filter, overriddenCount),
                     selected = state.specialFilter == SpecialFilter.OVERRIDDEN,
                     onClick = { onSpecialFilterSelect(SpecialFilter.OVERRIDDEN) },
-                    label = { Text(stringResource(R.string.overridden_filter, overriddenCount)) }
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
             FlagCategory.entries.forEach { cat ->
-                FilterChip(
+                ExpressiveMorphChip(
+                    label = cat.localizedTitle(),
                     selected = state.specialFilter == SpecialFilter.NONE && state.selectedCategory == cat,
                     onClick = { onCategorySelect(cat) },
-                    label = { Text(cat.localizedTitle()) },
                     leadingIcon = {
                         Icon(
                             imageVector = when (cat) {
@@ -892,11 +987,24 @@ private fun CategoriesScreen(
             }
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        val pullState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            state = pullState,
+            indicator = {
+                PullToRefreshDefaults.LoadingIndicator(
+                    state = pullState,
+                    isRefreshing = isRefreshing,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 22.dp, bottom = 84.dp),
+                contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 22.dp, bottom = 112.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(filtered, key = { it.id }) { flag ->
@@ -913,7 +1021,9 @@ private fun CategoriesScreen(
                     listState = listState,
                     items = filtered,
                     pendingIds = pendingMap.keys,
-                    modifier = Modifier.align(Alignment.CenterEnd)
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(bottom = 96.dp)
                 )
             }
         }
@@ -938,12 +1048,12 @@ private fun ExpressiveFastScroller(
 
     val thumbWidth by animateDpAsState(
         targetValue = if (isDragging) 14.dp else 6.dp,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        animationSpec = M3ETokens.fastSpatial(),
         label = "thumbWidth"
     )
     val thumbHeight by animateDpAsState(
         targetValue = if (isDragging) 64.dp else 44.dp,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        animationSpec = M3ETokens.fastSpatial(),
         label = "thumbHeight"
     )
 
@@ -1067,7 +1177,7 @@ private fun FlagCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(M3ETokens.CornerLargeIncreased),
         border = borderStroke,
         colors = CardDefaults.cardColors(containerColor = cardColor)
     ) {
@@ -1083,10 +1193,11 @@ private fun FlagCard(
                     text = flag.id,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 3,
+                    softWrap = true
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(
@@ -1190,6 +1301,13 @@ private fun FlagDetailSheet(
     onStageClearOverride: () -> Unit
 ) {
     val palette = rememberSemanticPalette()
+    val tone = resolveFlagVisualTone(flag, pendingAction, palette)
+    val risk = remember(flag.id, flag.source, flag.category) { flag.riskLevel() }
+    val (riskBg, riskFg) = when (risk) {
+        FlagRiskLevel.SAFE -> palette.safeBg to palette.safeFg
+        FlagRiskLevel.CAUTION -> palette.cautionBg to palette.cautionFg
+        FlagRiskLevel.DANGEROUS -> palette.dangerBg to palette.dangerFg
+    }
     var customValue by remember(flag.id, pendingAction) {
         mutableStateOf(pendingAction?.newValue ?: flag.activeValue)
     }
@@ -1201,36 +1319,132 @@ private fun FlagDetailSheet(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 8.dp)
     ) {
-        Text(
-            text = flag.id,
-            style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace)
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "${flag.category.localizedTitle()} • ${flag.type.name}",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(text = flag.localizedDescription(), style = MaterialTheme.typography.bodyLarge)
+        // Material 3 Expressive tonal hero card matching the list card's color coding
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.5.dp, tone.accent.copy(alpha = 0.7f)),
+            colors = CardDefaults.cardColors(containerColor = tone.containerBg)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(tone.accent)
+                )
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = flag.id,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "${flag.category.localizedTitle()} • ${flag.type.name}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tone.contentFg
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (flag.source == KnowledgeSource.VERIFIED) palette.verifiedBg else palette.autoBg
+                        ) {
+                            Text(
+                                text = if (flag.source == KnowledgeSource.VERIFIED) "Verified" else "Auto",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (flag.source == KnowledgeSource.VERIFIED) palette.verifiedFg else palette.autoFg,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        val riskChipBg = if (riskBg == tone.containerBg) {
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                        } else {
+                            riskBg
+                        }
+                        Surface(shape = RoundedCornerShape(8.dp), color = riskChipBg) {
+                            Text(
+                                text = risk.localizedLabel(),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = riskFg,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        if (pendingAction != null) {
+                            Surface(shape = RoundedCornerShape(8.dp), color = palette.pendingBorder) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.pending_arrow,
+                                        pendingAction.currentValue.take(12),
+                                        (pendingAction.newValue ?: "CLEAR").take(12)
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        } else if (flag.isOverriddenInGboard) {
+                            Surface(shape = RoundedCornerShape(8.dp), color = palette.overrideBorder) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.modified_arrow,
+                                        flag.layers.overrideValue.orEmpty().take(16)
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = flag.localizedDescription(),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
 
-        // Exact Flag Value Layers Table (OVERRIDE / PHENOTYPE / DEFAULT / SYSTEM)
+        // Exact Flag Value Layers — M3 Expressive grouped tonal stack (outer=20dp, inner=4dp)
         Spacer(Modifier.height(14.dp))
         Text(stringResource(R.string.layers_section_title), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(6.dp))
-        Card(
-            shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                LayerValueRow(
-                    label = stringResource(R.string.layer_active),
-                    value = flag.activeValue,
-                    accent = palette.safeFg
-                )
-                HorizontalDivider()
+        val sysOrOem = flag.layers.systemSettingValue ?: flag.layers.oemValue
+        val layerCount = if (sysOrOem != null) 5 else 4
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            ExpressiveGroupedItemSurface(
+                index = 0,
+                count = layerCount,
+                outerRadius = M3ETokens.CornerLargeIncreased,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    LayerValueRow(
+                        label = stringResource(R.string.layer_active),
+                        value = flag.activeValue,
+                        accent = palette.safeFg
+                    )
+                }
+            }
+            ExpressiveGroupedItemSurface(
+                index = 1,
+                count = layerCount,
+                outerRadius = M3ETokens.CornerLargeIncreased,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1249,31 +1463,68 @@ private fun FlagDetailSheet(
                         )
                     }
                     if (flag.layers.overrideValue != null) {
-                        OutlinedButton(
-                            onClick = onStageClearOverride,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        Surface(
+                            shape = RoundedCornerShape(M3ETokens.CornerMedium),
+                            color = palette.dangerBg,
+                            contentColor = palette.dangerFg,
+                            modifier = Modifier
+                                .height(38.dp)
+                                .clickable(onClick = onStageClearOverride)
                         ) {
-                            Text(stringResource(R.string.clear_override_action), color = palette.dangerFg)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.clear_override_action),
+                                    style = LocalM3EEmphasizedTypography.current.labelLargeEmphasized,
+                                    color = palette.dangerFg,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
-                HorizontalDivider()
-                LayerValueRow(
-                    label = stringResource(R.string.layer_phenotype),
-                    value = flag.layers.phenotypeValue ?: "—"
-                )
-                HorizontalDivider()
-                LayerValueRow(
-                    label = stringResource(R.string.layer_default),
-                    value = flag.layers.defaultValue ?: flag.defaultValue
-                )
-                val sysOrOem = flag.layers.systemSettingValue ?: flag.layers.oemValue
-                if (sysOrOem != null) {
-                    HorizontalDivider()
+            }
+            ExpressiveGroupedItemSurface(
+                index = 2,
+                count = layerCount,
+                outerRadius = M3ETokens.CornerLargeIncreased,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                     LayerValueRow(
-                        label = stringResource(R.string.layer_system),
-                        value = sysOrOem
+                        label = stringResource(R.string.layer_phenotype),
+                        value = flag.layers.phenotypeValue ?: "—"
                     )
+                }
+            }
+            ExpressiveGroupedItemSurface(
+                index = 3,
+                count = layerCount,
+                outerRadius = M3ETokens.CornerLargeIncreased,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    LayerValueRow(
+                        label = stringResource(R.string.layer_default),
+                        value = flag.layers.defaultValue ?: flag.defaultValue
+                    )
+                }
+            }
+            if (sysOrOem != null) {
+                ExpressiveGroupedItemSurface(
+                    index = 4,
+                    count = layerCount,
+                    outerRadius = M3ETokens.CornerLargeIncreased,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        LayerValueRow(
+                            label = stringResource(R.string.layer_system),
+                            value = sysOrOem
+                        )
+                    }
                 }
             }
         }
@@ -1332,29 +1583,17 @@ private fun FlagDetailSheet(
                         isSelected && !isDefault -> palette.overrideBg to palette.overrideFg
                         else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurface
                     }
-                    FilterChip(
+                    ExpressiveMorphChip(
+                        label = if (isDefault) "$preset •" else preset,
                         selected = isSelected,
                         onClick = { customValue = preset },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = bg,
-                            labelColor = fg,
-                            selectedContainerColor = bg,
-                            selectedLabelColor = fg
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = if (isDefault) palette.overrideBorder.copy(alpha = 0.5f) else Color.Transparent,
-                            selectedBorderColor = palette.overrideBorder,
-                            selectedBorderWidth = 2.dp
-                        ),
-                        label = {
-                            Text(
-                                text = if (isDefault) "$preset •" else preset,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
+                        selectedContainerColor = bg,
+                        selectedContentColor = fg,
+                        unselectedContainerColor = bg,
+                        unselectedContentColor = fg,
+                        borderColor = if (isDefault) palette.overrideBorder.copy(alpha = 0.55f) else Color.Transparent,
+                        selectedBorderColor = palette.overrideBorder,
+                        monoFont = true
                     )
                 }
             }
@@ -1387,26 +1626,37 @@ private fun FlagDetailSheet(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(onClick = onWatchFlag) {
-                Text(stringResource(R.string.watchlist_add))
-            }
-            OutlinedButton(onClick = onCopy) {
-                Icon(AppIcons.Copy, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.copy))
-            }
-            Button(
-                onClick = { onStageChange(customValue) },
-                modifier = Modifier.weight(1f)
+            OutlinedButton(
+                onClick = onWatchFlag,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
             ) {
-                Text(stringResource(R.string.queue_btn))
+                Text(stringResource(R.string.watchlist_add), maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = onCopy,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+            ) {
+                Icon(AppIcons.Copy, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.copy), maxLines = 1)
             }
         }
+        Spacer(Modifier.height(10.dp))
+        ExpressiveHeroActionButton(
+            text = stringResource(R.string.queue_btn),
+            onClick = { onStageChange(customValue) },
+            height = 52.dp,
+            modifier = Modifier.fillMaxWidth()
+        )
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -1451,11 +1701,11 @@ private fun TimeMachineScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text(stringResource(R.string.tm_title), style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.tm_title), style = LocalM3EEmphasizedTypography.current.headlineMediumEmphasized)
             Text(
                 stringResource(R.string.tm_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
@@ -1479,15 +1729,15 @@ private fun TimeMachineScreen(
                         singleLine = true
                     )
                     Spacer(Modifier.height(10.dp))
-                    Button(
+                    ExpressiveHeroActionButton(
+                        text = stringResource(R.string.tm_create_now),
                         onClick = {
                             onCreateSnapshot(labelDraft)
                             labelDraft = ""
                         },
+                        height = 50.dp,
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.tm_create_now))
-                    }
+                    )
                 }
             }
         }
@@ -1510,24 +1760,23 @@ private fun TimeMachineScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
+                    ExpressiveHeroActionButton(
+                        text = stringResource(R.string.tm_reset_open_btn),
                         onClick = onRequestResetAll,
-                        border = BorderStroke(1.2.dp, palette.dangerFg),
+                        height = 46.dp,
+                        containerColor = palette.dangerFg,
+                        contentColor = Color.White,
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = stringResource(R.string.tm_reset_open_btn),
-                            color = palette.dangerFg,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    )
                 }
             }
         }
-        items(snapshots, key = { it.id }) { snap ->
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        items(snapshots.size, key = { snapshots[it].id }) { idx ->
+            val snap = snapshots[idx]
+            ExpressiveGroupedItemSurface(
+                index = idx,
+                count = snapshots.size,
+                outerRadius = 24.dp
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
@@ -1569,16 +1818,35 @@ private fun TimeMachineScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onRequestRestore(snap) }) {
-                            Text(stringResource(R.string.tm_restore_btn))
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ExpressiveHeroActionButton(
+                            text = stringResource(R.string.tm_restore_btn),
+                            onClick = { onRequestRestore(snap) },
+                            height = 44.dp,
+                            modifier = Modifier.weight(1.15f)
+                        )
+                        FilledTonalButton(
+                            onClick = { onExportSnapshot(snap) },
+                            modifier = Modifier.height(40.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp)
+                        ) {
+                            Text(stringResource(R.string.backup_export), maxLines = 1)
                         }
-                        FilledTonalButton(onClick = { onExportSnapshot(snap) }) {
-                            Text(stringResource(R.string.backup_export))
-                        }
-                        OutlinedButton(onClick = { onDeleteSnapshot(snap.id) }) {
-                            Text(stringResource(R.string.backup_delete))
+                        TextButton(
+                            onClick = { onDeleteSnapshot(snap.id) },
+                            modifier = Modifier.height(40.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp)
+                        ) {
+                            Text(
+                                stringResource(R.string.backup_delete),
+                                color = palette.dangerFg,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -1590,33 +1858,64 @@ private fun TimeMachineScreen(
 @Composable
 private fun TimeMachineRestoreDialog(
     snapshot: TimeMachineSnapshot,
-    delta: List<PendingFlagAction>,
+    plan: TimeMachineManager.RestorePlan,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = rememberSemanticPalette()
+    val actions = plan.actions
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.tm_restore_confirm_title)) },
         text = {
-            if (delta.isEmpty()) {
+            if (actions.isEmpty()) {
                 Text(stringResource(R.string.tm_already_identical))
             } else {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 300.dp)
+                        .heightIn(max = 320.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "${snapshot.title}\n" +
-                            stringResource(R.string.tm_restore_delta_info, delta.size),
+                            stringResource(R.string.tm_restore_delta_info, plan.deltaCount),
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    delta.take(25).forEach { act ->
+                    val isReplay = plan.strategy == TimeMachineManager.RestoreStrategy.CLEAR_ALL_AND_REPLAY
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isReplay) palette.verifiedBg else palette.autoBg
+                    ) {
                         Text(
-                            text = "• ${act.flagId}: ${act.currentValue} → ${act.newValue ?: "CLEAR"}",
-                            fontFamily = FontFamily.Monospace,
+                            text = if (isReplay) {
+                                stringResource(
+                                    R.string.tm_strategy_clear_replay,
+                                    plan.targetOverridesCount,
+                                    plan.estimatedSeconds
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.tm_strategy_delta,
+                                    actions.size,
+                                    plan.estimatedSeconds
+                                )
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (isReplay) palette.verifiedFg else palette.autoFg,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                    actions.take(25).forEach { act ->
+                        Text(
+                            text = if (act.isClearAllOverrides) {
+                                "• ${stringResource(R.string.clear_all_action_label)}"
+                            } else {
+                                "• ${act.flagId}: ${act.currentValue} → ${act.newValue ?: "CLEAR"}"
+                            },
+                            fontFamily = if (act.isClearAllOverrides) FontFamily.Default else FontFamily.Monospace,
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
@@ -1624,9 +1923,16 @@ private fun TimeMachineRestoreDialog(
             }
         },
         confirmButton = {
-            if (delta.isNotEmpty()) {
-                Button(onClick = onConfirm) {
-                    Text(stringResource(R.string.tm_restore_btn))
+            if (actions.isNotEmpty()) {
+                Button(
+                    onClick = onConfirm,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.height(44.dp)
+                ) {
+                    Text(
+                        stringResource(R.string.tm_restore_btn),
+                        style = LocalM3EEmphasizedTypography.current.labelLargeEmphasized
+                    )
                 }
             }
         },
@@ -1689,12 +1995,17 @@ private fun ResetAllToDefaultDialog(
             Button(
                 onClick = onConfirm,
                 enabled = guardChecked,
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.dangerFg,
                     contentColor = Color.White
-                )
+                ),
+                modifier = Modifier.height(44.dp)
             ) {
-                Text(stringResource(R.string.tm_reset_confirm_btn))
+                Text(
+                    stringResource(R.string.tm_reset_confirm_btn),
+                    style = LocalM3EEmphasizedTypography.current.labelLargeEmphasized
+                )
             }
         },
         dismissButton = {
@@ -1713,13 +2024,13 @@ private fun PopularFeaturesScreen(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
             Text(
                 text = stringResource(R.string.popular_title),
-                style = MaterialTheme.typography.headlineMedium
+                style = LocalM3EEmphasizedTypography.current.headlineMediumEmphasized
             )
             Text(
                 text = stringResource(R.string.popular_subtitle),
@@ -1780,13 +2091,13 @@ private fun PopularFeaturesScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Button(
+                    Spacer(Modifier.height(12.dp))
+                    ExpressiveHeroActionButton(
+                        text = stringResource(R.string.queue_all_btn, feature.steps.size),
                         onClick = { onStageFeature(feature) },
+                        height = 48.dp,
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.queue_all_btn, feature.steps.size))
-                    }
+                    )
                 }
             }
         }
@@ -1810,7 +2121,7 @@ private fun DiffScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -1820,16 +2131,18 @@ private fun DiffScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.diff_title), style = MaterialTheme.typography.headlineMedium)
+                    Text(stringResource(R.string.diff_title), style = LocalM3EEmphasizedTypography.current.headlineMediumEmphasized)
                     Text(
                         text = stringResource(R.string.diff_snapshots, snapshotsCount),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                FilledTonalButton(onClick = onRefresh) {
-                    Text(stringResource(R.string.diff_refresh))
-                }
+                ExpressiveHeroActionButton(
+                    text = stringResource(R.string.diff_refresh),
+                    onClick = onRefresh,
+                    height = 44.dp
+                )
             }
         }
 
@@ -2003,219 +2316,252 @@ private fun SettingsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.settings_title), style = LocalM3EEmphasizedTypography.current.headlineMediumEmphasized)
         }
         item {
-            Card(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            stringResource(R.string.a11y_section_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (accessibilityEnabled) palette.safeBg else palette.dangerBg
+            // Services group (outer=24dp, inner=4dp)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ExpressiveGroupedItemSurface(index = 0, count = 2) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "● " + if (accessibilityEnabled) stringResource(R.string.status_connected)
-                                else stringResource(R.string.status_disconnected),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (accessibilityEnabled) palette.safeFg else palette.dangerFg,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                stringResource(R.string.a11y_section_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
                             )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        stringResource(R.string.a11y_service_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onRefreshShizuku) {
-                            Text(stringResource(R.string.diff_refresh))
-                        }
-                        FilledTonalButton(onClick = onOpenAccessibilitySettings, modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.a11y_open_settings))
-                        }
-                    }
-                }
-            }
-        }
-        item {
-            val shizukuConnected = shizukuAvailable && shizukuHasPermission
-            Card(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            stringResource(R.string.shizuku_section),
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = when {
-                                shizukuConnected -> palette.safeBg
-                                shizukuAvailable -> palette.cautionBg
-                                else -> palette.dangerBg
+                            Surface(
+                                shape = RoundedCornerShape(M3ETokens.CornerSmall),
+                                color = if (accessibilityEnabled) palette.safeBg else palette.dangerBg
+                            ) {
+                                Text(
+                                    text = "● " + if (accessibilityEnabled) stringResource(R.string.status_connected)
+                                    else stringResource(R.string.status_disconnected),
+                                    style = LocalM3EEmphasizedTypography.current.labelMediumEmphasized,
+                                    color = if (accessibilityEnabled) palette.safeFg else palette.dangerFg,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
                             }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            stringResource(R.string.a11y_service_desc),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "● " + if (shizukuConnected) stringResource(R.string.status_connected)
-                                else stringResource(R.string.status_disconnected),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = when {
-                                    shizukuConnected -> palette.safeFg
-                                    shizukuAvailable -> palette.cautionFg
-                                    else -> palette.dangerFg
-                                },
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            OutlinedButton(
+                                onClick = onRefreshShizuku,
+                                modifier = Modifier.height(40.dp)
+                            ) {
+                                Text(stringResource(R.string.diff_refresh), maxLines = 1)
+                            }
+                            ExpressiveHeroActionButton(
+                                text = stringResource(R.string.a11y_open_settings),
+                                onClick = onOpenAccessibilitySettings,
+                                height = 46.dp,
+                                containerColor = if (!accessibilityEnabled) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = if (!accessibilityEnabled) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = when {
-                            shizukuConnected -> stringResource(R.string.shizuku_status_ok)
-                            shizukuAvailable -> stringResource(R.string.shizuku_status_no_perm)
-                            else -> stringResource(R.string.shizuku_status_down)
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (shizukuConnected) palette.safeFg else MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        stringResource(R.string.shizuku_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onRefreshShizuku) {
-                            Text(stringResource(R.string.diff_refresh))
+                }
+                val shizukuConnected = shizukuAvailable && shizukuHasPermission
+                ExpressiveGroupedItemSurface(index = 1, count = 2) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                stringResource(R.string.shizuku_section),
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(M3ETokens.CornerSmall),
+                                color = when {
+                                    shizukuConnected -> palette.safeBg
+                                    shizukuAvailable -> palette.cautionBg
+                                    else -> palette.dangerBg
+                                }
+                            ) {
+                                Text(
+                                    text = "● " + if (shizukuConnected) stringResource(R.string.status_connected)
+                                    else stringResource(R.string.status_disconnected),
+                                    style = LocalM3EEmphasizedTypography.current.labelMediumEmphasized,
+                                    color = when {
+                                        shizukuConnected -> palette.safeFg
+                                        shizukuAvailable -> palette.cautionFg
+                                        else -> palette.dangerFg
+                                    },
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                         }
-                        FilledTonalButton(onClick = onRestartGboard, modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.shizuku_test_restart))
-                        }
-                    }
-                }
-            }
-        }
-        item {
-            Card(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(stringResource(R.string.language_section_title), style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = appLanguage == AppLanguage.SYSTEM,
-                            onClick = { onSelectLanguage(AppLanguage.SYSTEM) },
-                            label = { Text(stringResource(R.string.lang_system)) }
-                        )
-                        FilterChip(
-                            selected = appLanguage == AppLanguage.RU,
-                            onClick = { onSelectLanguage(AppLanguage.RU) },
-                            label = { Text(stringResource(R.string.lang_ru)) }
-                        )
-                        FilterChip(
-                            selected = appLanguage == AppLanguage.EN,
-                            onClick = { onSelectLanguage(AppLanguage.EN) },
-                            label = { Text(stringResource(R.string.lang_en)) }
-                        )
-                    }
-                }
-            }
-        }
-        item {
-            Card(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(stringResource(R.string.icon_style_title), style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FilterChip(
-                            selected = !isMinimalIcon,
-                            onClick = { onSwitchIconStyle(false) },
-                            label = { Text(stringResource(R.string.icon_regular)) }
-                        )
-                        FilterChip(
-                            selected = isMinimalIcon,
-                            onClick = { onSwitchIconStyle(true) },
-                            label = { Text(stringResource(R.string.icon_minimal)) }
-                        )
-                    }
-                }
-            }
-        }
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(stringResource(R.string.safety_title), style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(6.dp))
-                    Text(stringResource(R.string.safety_body), style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-        item {
-            Card(shape = MaterialTheme.shapes.large) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(stringResource(R.string.kb_ota_title), style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(
-                            R.string.kb_version,
-                            kbUpdatedAt.ifBlank { stringResource(R.string.kb_builtin) }
-                        ),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    if (kbSyncStatus != null) {
                         Spacer(Modifier.height(4.dp))
-                        Text(kbSyncStatus, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = editableUrl,
-                        onValueChange = { editableUrl = it },
-                        label = { Text(stringResource(R.string.kb_url_label)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    FilledTonalButton(
-                        onClick = { onSyncKb(editableUrl) },
-                        enabled = !isSyncingKb,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
                         Text(
-                            if (isSyncingKb) stringResource(R.string.kb_syncing)
-                            else stringResource(R.string.kb_sync_btn)
+                            text = when {
+                                shizukuConnected -> stringResource(R.string.shizuku_status_ok)
+                                shizukuAvailable -> stringResource(R.string.shizuku_status_no_perm)
+                                else -> stringResource(R.string.shizuku_status_down)
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (shizukuConnected) palette.safeFg else MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            stringResource(R.string.shizuku_desc),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = onRefreshShizuku,
+                                modifier = Modifier.height(40.dp)
+                            ) {
+                                Text(stringResource(R.string.diff_refresh), maxLines = 1)
+                            }
+                            ExpressiveHeroActionButton(
+                                text = stringResource(R.string.shizuku_test_restart),
+                                onClick = onRestartGboard,
+                                height = 46.dp,
+                                containerColor = if (!shizukuConnected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = if (!shizukuConnected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            // Personalization group (Language + Icon Style with ConnectedMorphButtonGroup)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ExpressiveGroupedItemSurface(index = 0, count = 2) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(stringResource(R.string.language_section_title), style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(10.dp))
+                        ConnectedMorphButtonGroup(
+                            options = listOf(
+                                AppLanguage.SYSTEM to stringResource(R.string.lang_system),
+                                AppLanguage.RU to stringResource(R.string.lang_ru),
+                                AppLanguage.EN to stringResource(R.string.lang_en)
+                            ),
+                            selected = appLanguage,
+                            onSelect = onSelectLanguage
+                        )
+                    }
+                }
+                ExpressiveGroupedItemSurface(index = 1, count = 2) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(stringResource(R.string.icon_style_title), style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(10.dp))
+                        ConnectedMorphButtonGroup(
+                            options = listOf(
+                                false to stringResource(R.string.icon_regular),
+                                true to stringResource(R.string.icon_minimal)
+                            ),
+                            selected = isMinimalIcon,
+                            onSelect = onSwitchIconStyle
                         )
                     }
                 }
             }
         }
         item {
-            OutlinedButton(onClick = onClearNotes, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.clear_notes_btn))
+            // Safety + Knowledge Base OTA group
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ExpressiveGroupedItemSurface(
+                    index = 0,
+                    count = 2,
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(stringResource(R.string.safety_title), style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(6.dp))
+                        Text(stringResource(R.string.safety_body), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                ExpressiveGroupedItemSurface(index = 1, count = 2) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(stringResource(R.string.kb_ota_title), style = MaterialTheme.typography.titleMedium)
+                            if (isSyncingKb) {
+                                ExpressiveLoadingBadge(size = 28.dp)
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.kb_version,
+                                kbUpdatedAt.ifBlank { stringResource(R.string.kb_builtin) }
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (kbSyncStatus != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(kbSyncStatus, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = editableUrl,
+                            onValueChange = { editableUrl = it },
+                            label = { Text(stringResource(R.string.kb_url_label)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        ExpressiveHeroActionButton(
+                            text = if (isSyncingKb) stringResource(R.string.kb_syncing)
+                            else stringResource(R.string.kb_sync_btn),
+                            onClick = { onSyncKb(editableUrl) },
+                            enabled = !isSyncingKb,
+                            height = 48.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            OutlinedButton(
+                onClick = onClearNotes,
+                border = BorderStroke(1.dp, palette.dangerFg.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+            ) {
+                Text(
+                    stringResource(R.string.clear_notes_btn),
+                    color = palette.dangerFg
+                )
             }
         }
     }

@@ -20,6 +20,17 @@ object FlagApplier {
         private set
 
     @Volatile
+    var totalTasksInBatch: Int = 0
+        private set
+
+    @Volatile
+    var completedTasksInBatch: Int = 0
+        private set
+
+    @Volatile
+    var onBatchStartedHook: ((total: Int, first: PendingFlagAction) -> Unit)? = null
+
+    @Volatile
     var onBatchCompletedCallback: (() -> Unit)? = null
 
     fun isAccessibilityEnabled(context: Context): Boolean {
@@ -63,23 +74,31 @@ object FlagApplier {
         synchronized(queue) {
             queue.clear()
             queue.addAll(actions)
+            totalTasksInBatch = actions.size
+            completedTasksInBatch = 0
             activeTaskStartedAt = System.currentTimeMillis()
             onBatchCompletedCallback = onCompleted
         }
-        GboardLauncher.openFlagEditor(context, null)
+        onBatchStartedHook?.invoke(actions.size, actions.first())
+        GboardLauncher.openFlagEditor(context, null, noAnimation = true)
         return true
     }
 
     fun peekTask(): PendingFlagAction? = synchronized(queue) { queue.peekFirst() }
 
     fun popAndAdvance(): PendingFlagAction? = synchronized(queue) {
-        if (queue.isNotEmpty()) queue.removeFirst()
+        if (queue.isNotEmpty()) {
+            queue.removeFirst()
+            completedTasksInBatch += 1
+        }
         activeTaskStartedAt = System.currentTimeMillis()
         queue.peekFirst()
     }
 
     fun clearQueue() = synchronized(queue) {
         queue.clear()
+        totalTasksInBatch = 0
+        completedTasksInBatch = 0
         activeTaskStartedAt = 0L
         onBatchCompletedCallback = null
     }

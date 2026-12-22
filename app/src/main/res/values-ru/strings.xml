@@ -16,10 +16,10 @@
     <string name="top_btn_apply">Применить (%1$d)</string>
     <string name="top_btn_applied">✓ Применено</string>
     <string name="top_btn_refresh">Обновить</string>
-    <string name="status_live_shizuku">Живой статус (Shizuku) • %1$d флагов • %2$d override</string>
+    <string name="status_live_shizuku">Live • %1$d флагов • %2$d override</string>
     <string name="status_offline_cache">Оффлайн-база • %1$d флагов (включи Shizuku для живых OVERRIDE)</string>
     <string name="review_modal_title">Подтверждение изменений (%1$d)</string>
-    <string name="review_method_auto">Способ: Автоматически через FlagEditor (Accessibility) + авто-снимок Time Machine + перезапуск Gboard (Shizuku)</string>
+    <string name="review_method_auto">Способ: бесшовная шторка + прямой FlagEditor (Accessibility) + авто-снимок Time Machine + перезапуск Gboard (Shizuku)</string>
     <string name="review_method_manual">Способ: Вручную (Accessibility выключен — откроет FlagEditor и скопирует флаг; включите службу в Настройках для авто-применения)</string>
     <string name="review_confirm_btn">Снять снэпшот и применить</string>
     <string name="review_clear_queue">Очистить очередь</string>
@@ -68,7 +68,7 @@
     <string name="watchlist_add">Следить</string>
     <string name="settings_title">Настройки приложения</string>
     <string name="shizuku_section">Shizuku: живое чтение и перезапуск</string>
-    <string name="shizuku_desc">Считывает все 2 118 живых флагов Gboard (OVERRIDE / PHENOTYPE / DEFAULT) при открытии и перезапускает клавиатуру после применения. Без Root.</string>
+    <string name="shizuku_desc">Считывает все 2 100+ живых флагов Gboard (OVERRIDE / PHENOTYPE / DEFAULT) при открытии и перезапускает клавиатуру после применения. Без Root.</string>
     <string name="shizuku_status_ok">Shizuku запущен • Разрешение выдано</string>
     <string name="shizuku_status_no_perm">Shizuku запущен • Нажмите кнопку ниже для выдачи прав</string>
     <string name="shizuku_status_down">Shizuku не запущен</string>
@@ -126,4 +126,16 @@
     <string name="search_scope_name_only">Только название</string>
     <string name="status_connected">Подключено</string>
     <string name="status_disconnected">Не активно</string>
+    <string name="overlay_title_applying">Применение флагов Gboard</string>
+    <string name="overlay_step_counter">%1$d из %2$d</string>
+    <string name="overlay_status_writing">Запись значения…</string>
+    <string name="overlay_status_clearing">Сброс переопределения…</string>
+    <string name="overlay_status_clearing_all">Сброс всех переопределений…</string>
+    <string name="overlay_status_restarting">Перезапуск Gboard и проверка…</string>
+    <string name="overlay_status_done">Готово • проверено через Shizuku</string>
+    <string name="overlay_status_done_no_shizuku">Готово</string>
+    <string name="overlay_cancel_btn">Отмена</string>
+    <string name="clear_all_action_label">Сбросить все текущие OVERRIDE</string>
+    <string name="tm_strategy_delta">Маршрут: точечная дельта (%1$d оп., ~%2$.1f с)</string>
+    <string name="tm_strategy_clear_replay">Быстрый маршрут: сброс всех + %1$d флаг(ов) (~%2$.1f с)</string>
 </resources>

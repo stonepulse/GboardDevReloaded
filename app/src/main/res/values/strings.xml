@@ -16,10 +16,10 @@
     <string name="top_btn_apply">Apply (%1$d)</string>
     <string name="top_btn_applied">✓ Applied</string>
     <string name="top_btn_refresh">Refresh</string>
-    <string name="status_live_shizuku">Live via Shizuku • %1$d flags • %2$d overrides</string>
+    <string name="status_live_shizuku">Live • %1$d flags • %2$d overrides</string>
     <string name="status_offline_cache">Offline base • %1$d flags (enable Shizuku for live overrides)</string>
     <string name="review_modal_title">Confirm Flag Changes (%1$d)</string>
-    <string name="review_method_auto">Method: Auto-apply via FlagEditor (Accessibility) + Time Machine snapshot + Shizuku Gboard restart</string>
+    <string name="review_method_auto">Method: Seamless overlay + direct FlagEditor (Accessibility) + Time Machine snapshot + Shizuku Gboard restart</string>
     <string name="review_method_manual">Method: Manual (Accessibility is off — opens FlagEditor &amp; copies flag name; enable Accessibility in Settings for auto-apply)</string>
     <string name="review_confirm_btn">Snapshot &amp; Apply</string>
     <string name="review_clear_queue">Clear queue</string>
@@ -68,7 +68,7 @@
     <string name="watchlist_add">Watch</string>
     <string name="settings_title">App Settings</string>
     <string name="shizuku_section">Shizuku Live Reader &amp; Restart</string>
-    <string name="shizuku_desc">Reads all 2,118 live Gboard flags (OVERRIDE / PHENOTYPE / DEFAULT) on startup and restarts Gboard after applying changes. Non-root.</string>
+    <string name="shizuku_desc">Reads all 2,100+ live Gboard flags (OVERRIDE / PHENOTYPE / DEFAULT) on startup and restarts Gboard after applying changes. Non-root.</string>
     <string name="shizuku_status_ok">Shizuku running • Permission granted</string>
     <string name="shizuku_status_no_perm">Shizuku running • Tap Test/Grant to allow</string>
     <string name="shizuku_status_down">Shizuku is not running</string>
@@ -126,4 +126,16 @@
     <string name="search_scope_name_only">Flag name only</string>
     <string name="status_connected">Connected</string>
     <string name="status_disconnected">Not connected</string>
+    <string name="overlay_title_applying">Applying Gboard flags</string>
+    <string name="overlay_step_counter">%1$d of %2$d</string>
+    <string name="overlay_status_writing">Writing override…</string>
+    <string name="overlay_status_clearing">Clearing override…</string>
+    <string name="overlay_status_clearing_all">Clearing all overrides…</string>
+    <string name="overlay_status_restarting">Restarting Gboard &amp; verifying…</string>
+    <string name="overlay_status_done">Done • Verified via Shizuku</string>
+    <string name="overlay_status_done_no_shizuku">Done</string>
+    <string name="overlay_cancel_btn">Cancel</string>
+    <string name="clear_all_action_label">Clear all current OVERRIDEs</string>
+    <string name="tm_strategy_delta">Route: targeted delta (%1$d op(s), ~%2$.1fs)</string>
+    <string name="tm_strategy_clear_replay">Fast route: clear all + replay %1$d flag(s) (~%2$.1fs)</string>
 </resources>

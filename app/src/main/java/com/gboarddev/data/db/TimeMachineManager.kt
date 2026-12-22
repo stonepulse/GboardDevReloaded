@@ -116,6 +116,74 @@ class TimeMachineManager(context: Context) {
         return actions.sortedBy { it.flagId }
     }
 
+    enum class RestoreStrategy { DELTA, CLEAR_ALL_AND_REPLAY }
+
+    data class RestorePlan(
+        val strategy: RestoreStrategy,
+        val actions: List<PendingFlagAction>,
+        val deltaCount: Int,
+        val targetOverridesCount: Int,
+        val estimatedSeconds: Float
+    )
+
+    /**
+     * Picks the shortest execution path to restore [target]:
+     * - DELTA: edit/clear only changed flags
+     * - CLEAR_ALL_AND_REPLAY: 1-click Clear all overrides + write only target overrides
+     */
+    fun computeOptimalRestorePlan(
+        target: TimeMachineSnapshot,
+        currentFlags: List<GboardFlag>
+    ): RestorePlan {
+        val delta = computeRestoreDelta(target, currentFlags)
+        if (delta.isEmpty()) {
+            return RestorePlan(
+                strategy = RestoreStrategy.DELTA,
+                actions = emptyList(),
+                deltaCount = 0,
+                targetOverridesCount = target.overrides.size,
+                estimatedSeconds = 0f
+            )
+        }
+
+        val flagMap = currentFlags.associateBy { it.id }
+        val replayActions = buildList {
+            add(
+                PendingFlagAction(
+                    flagId = PendingFlagAction.CLEAR_ALL_SENTINEL,
+                    currentValue = "${currentFlags.count { it.layers.overrideValue != null }} overrides",
+                    newValue = null,
+                    isBoolean = false
+                )
+            )
+            target.overrides.entries.sortedBy { it.key }.forEach { (fid, targetVal) ->
+                val f = flagMap[fid]
+                val isBool = f?.type == FlagType.BOOLEAN ||
+                    targetVal.equals("true", true) ||
+                    targetVal.equals("false", true)
+                add(
+                    PendingFlagAction(
+                        flagId = fid,
+                        currentValue = f?.defaultValue ?: "—",
+                        newValue = targetVal,
+                        isBoolean = isBool
+                    )
+                )
+            }
+        }
+
+        val useReplay = replayActions.size < delta.size
+        val chosen = if (useReplay) replayActions else delta
+        val estSec = chosen.size * 0.45f + 0.4f
+        return RestorePlan(
+            strategy = if (useReplay) RestoreStrategy.CLEAR_ALL_AND_REPLAY else RestoreStrategy.DELTA,
+            actions = chosen,
+            deltaCount = delta.size,
+            targetOverridesCount = target.overrides.size,
+            estimatedSeconds = estSec
+        )
+    }
+
     fun exportSnapshotJson(snapshot: TimeMachineSnapshot): String =
         json.encodeToString(snapshot)
 }

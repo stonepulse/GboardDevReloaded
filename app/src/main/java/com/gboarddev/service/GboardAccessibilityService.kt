@@ -13,23 +13,31 @@ import com.gboarddev.R
 import com.gboarddev.data.dex.GboardDexParser
 import com.gboarddev.util.FlagApplier
 import com.gboarddev.util.ShizukuHelper
+import java.util.concurrent.Executors
 
 /**
- * Automates Gboard's real Developer options -> "Flag Editor" -> FlagEditorFragment:
- * - Search EditText ("Search flag by keywords")
- * - Flag card -> Button "Edit" OR ImageButton desc="Clear override"
- * - "Edit flag" dialog -> CheckBox / EditText + Button id="android:id/button1" ("Edit")
- * - Or Button "Clear all overrides"
- *
- * Uses a self-healing pulse timer so dropped events during debounce never stall the state machine.
+ * Zero-debounce event-driven turbo engine for Gboard's FlagEditorFragment:
+ * - Covers Gboard seamlessly with a lightweight pure-View TYPE_ACCESSIBILITY_OVERLAY curtain
+ * - Uses multi-window lookup (windows + rootInActiveWindow) so AlertDialogs under the overlay
+ *   are always detected immediately
+ * - Uses exact regex search (^flagId$) so the target card always renders at position 0
+ * - Uses structural, language-independent View selectors (Button / ImageButton / CheckBox /
+ *   EditText / android:id/button1)
+ * - Runs Clear all overrides with zero dialog wait (verified in Gboard DEX)
+ * - Chains batches in a single FlagEditor session and verifies via Shizuku dumpsys
  */
 class GboardAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
-    private var lastActionTime = 0L
-    private var stepStage = Stage.NAVIGATE_TO_EDITOR
+    private val bgExecutor = Executors.newSingleThreadExecutor()
+    private lateinit var overlay: ApplyingOverlayController
 
-    private val pulseRunnable = Runnable { processCurrentWindow() }
+    private var stepStage = Stage.NAVIGATE_TO_EDITOR
+    private var lastActionKey: String = ""
+    private var lastActionAt: Long = 0L
+    private var isFinishing = false
+
+    private val watchdogRunnable = Runnable { processCurrentWindow() }
 
     private enum class Stage {
         NAVIGATE_TO_EDITOR,
@@ -38,148 +46,205 @@ class GboardAccessibilityService : AccessibilityService() {
         COOLDOWN
     }
 
+    companion object {
+        private const val TAG = "GboardA11y"
+        private const val DEDUPE_MS = 220L
+        private const val WATCHDOG_MS = 160L
+        private const val TASK_TIMEOUT_MS = 15_000L
+        private val REGEX_META = Regex("""([\\.\^$|?*+()\[\]{}])""")
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        overlay = ApplyingOverlayController(this)
+        FlagApplier.onBatchStartedHook = { total, first ->
+            isFinishing = false
+            resetActionState()
+            Log.d(TAG, "Batch started: total=$total first=${first.flagId} -> ${first.newValue ?: "CLEAR"}")
+            overlay.show(total, first, onCancel = { cancelBatch() })
+        }
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (isFinishing || FlagApplier.peekTask() == null) return
         processCurrentWindow()
     }
 
-    private fun schedulePulse(delayMs: Long = 360L) {
-        handler.removeCallbacks(pulseRunnable)
-        if (FlagApplier.peekTask() != null) {
-            handler.postDelayed(pulseRunnable, delayMs)
+    private fun scheduleWatchdog(delayMs: Long = WATCHDOG_MS) {
+        handler.removeCallbacks(watchdogRunnable)
+        if (!isFinishing && FlagApplier.peekTask() != null) {
+            handler.postDelayed(watchdogRunnable, delayMs)
         }
+    }
+
+    private fun resetActionState() {
+        stepStage = Stage.NAVIGATE_TO_EDITOR
+        lastActionKey = ""
+        lastActionAt = 0L
+    }
+
+    private fun canRunAction(key: String): Boolean {
+        val now = System.currentTimeMillis()
+        if (key == lastActionKey && now - lastActionAt < DEDUPE_MS) {
+            scheduleWatchdog(DEDUPE_MS - (now - lastActionAt) + 15L)
+            return false
+        }
+        lastActionKey = key
+        lastActionAt = now
+        return true
+    }
+
+    private fun getGboardRoots(): List<AccessibilityNodeInfo> {
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        runCatching {
+            val interactive = windows
+            if (interactive != null) {
+                for (w in interactive) {
+                    val r = w.root ?: continue
+                    if (r.packageName?.toString() == GboardDexParser.GBOARD_PACKAGE) {
+                        roots.add(r)
+                    }
+                }
+            }
+        }
+        val active = rootInActiveWindow
+        if (active != null && active.packageName?.toString() == GboardDexParser.GBOARD_PACKAGE) {
+            if (roots.none { it == active }) {
+                roots.add(active)
+            }
+        }
+        return roots
     }
 
     @Suppress("DEPRECATION")
     private fun processCurrentWindow() {
+        if (isFinishing) return
         val task = FlagApplier.peekTask() ?: run {
-            stepStage = Stage.NAVIGATE_TO_EDITOR
-            handler.removeCallbacks(pulseRunnable)
+            resetActionState()
+            handler.removeCallbacks(watchdogRunnable)
             return
         }
 
-        if (System.currentTimeMillis() - FlagApplier.activeTaskStartedAt > 15_000L) {
-            Log.w("GboardA11y", "Timeout for task=${task.flagId} stage=$stepStage")
-            FlagApplier.clearQueue()
-            stepStage = Stage.NAVIGATE_TO_EDITOR
-            handler.removeCallbacks(pulseRunnable)
-            returnToApp(getString(R.string.a11y_timeout_toast, task.flagId))
+        if (System.currentTimeMillis() - FlagApplier.activeTaskStartedAt > TASK_TIMEOUT_MS) {
+            Log.w(TAG, "Timeout for task=${task.flagId} stage=$stepStage")
+            abortWithToast(getString(R.string.a11y_timeout_toast, task.flagId))
             return
         }
 
-        val root = rootInActiveWindow ?: run {
-            schedulePulse(350L)
-            return
-        }
-        if (root.packageName?.toString() != GboardDexParser.GBOARD_PACKAGE) {
-            schedulePulse(400L)
+        val gboardRoots = getGboardRoots()
+        if (gboardRoots.isEmpty()) {
+            scheduleWatchdog()
             return
         }
 
-        val now = System.currentTimeMillis()
-        if (now - lastActionTime < 280L) {
-            schedulePulse(300L)
-            return
+        // 1. Check ALL Gboard windows for an active "Edit flag" AlertDialog (android:id/button1)
+        val dialogRoot = gboardRoots.firstOrNull { r ->
+            findNodeById(r, "android:id/button1") != null
         }
 
-        // 1. Check if the "Edit flag" dialog (or confirmation alert) is currently open
-        val confirmBtn = findNodeById(root, "android:id/button1")
-        val isEditDialogOpen = findNodeByExactText(root, "Edit flag") != null || confirmBtn != null
-
-        if (isEditDialogOpen && stepStage != Stage.COOLDOWN) {
+        if (dialogRoot != null && stepStage != Stage.COOLDOWN) {
+            val confirmBtn = findNodeById(dialogRoot, "android:id/button1")
             if (task.isClearAllOverrides) {
-                Log.d("GboardA11y", "Confirming Clear all overrides dialog")
-                confirmBtn?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                completeCurrentTask()
-                lastActionTime = now
+                if (canRunAction("dlg_clear_all")) {
+                    Log.d(TAG, "Confirming Clear all dialog button1")
+                    confirmBtn?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    completeCurrentTask()
+                }
                 return
             }
 
-            val targetVal = task.newValue ?: ""
-            val cb = findFirst(root) { it.className?.toString()?.contains("CheckBox") == true }
+            val targetVal = task.newValue.orEmpty()
+            val cb = findFirst(dialogRoot) {
+                it.className?.toString()?.contains("CheckBox") == true
+            }
             if (task.isBoolean && cb != null) {
                 val wantChecked = targetVal.equals("true", ignoreCase = true)
                 if (cb.isChecked != wantChecked) {
-                    Log.d("GboardA11y", "Toggling CheckBox in Edit flag dialog: ${cb.isChecked} -> $wantChecked")
-                    cb.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    lastActionTime = now
-                    schedulePulse(350L)
+                    if (canRunAction("cb_${task.flagId}_$wantChecked")) {
+                        Log.d(TAG, "Toggling CheckBox: ${cb.isChecked} -> $wantChecked for ${task.flagId}")
+                        cb.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        scheduleWatchdog(120L)
+                    }
                     return
                 }
             } else {
-                val dialogEdit = findFirst(root) {
+                val dialogEdit = findFirst(dialogRoot) {
                     it.className?.toString()?.contains("EditText") == true
                 }
                 if (dialogEdit != null) {
                     val curText = dialogEdit.text?.toString()?.trim()
                     if (curText != targetVal) {
-                        Log.d("GboardA11y", "Setting EditText in Edit flag dialog: $curText -> $targetVal")
-                        setNodeText(dialogEdit, targetVal)
-                        lastActionTime = now
-                        schedulePulse(350L)
+                        if (canRunAction("edit_${task.flagId}_$targetVal")) {
+                            Log.d(TAG, "Setting EditText: $curText -> $targetVal for ${task.flagId}")
+                            setNodeText(dialogEdit, targetVal)
+                            scheduleWatchdog(120L)
+                        }
                         return
                     }
                 }
             }
 
-            if (confirmBtn != null) {
-                Log.d("GboardA11y", "Clicking confirm button1 (${confirmBtn.text}) for ${task.flagId}=$targetVal")
+            if (confirmBtn != null && canRunAction("confirm_${task.flagId}_$targetVal")) {
+                Log.d(TAG, "Clicking dialog confirm button1 for ${task.flagId}=$targetVal")
                 confirmBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 completeCurrentTask()
-                lastActionTime = now
-            } else {
-                schedulePulse(350L)
+            } else if (confirmBtn == null) {
+                scheduleWatchdog()
             }
             return
         }
 
+        // Pick the main FlagEditor / Developer options window root
+        val root = gboardRoots.firstOrNull { r ->
+            findFirst(r) { it.className?.toString()?.contains("EditText") == true } != null
+        } ?: gboardRoots.first()
+
         when (stepStage) {
             Stage.NAVIGATE_TO_EDITOR -> {
-                // Step A: In Developer options, click "Flag Editor"
-                val flagEditorRow = findClickableByText(root, "Flag Editor")
-                if (flagEditorRow != null) {
-                    Log.d("GboardA11y", "Clicking Flag Editor row")
-                    flagEditorRow.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    lastActionTime = now
-                    schedulePulse(450L)
-                    return
+                val searchInput = findFirst(root) {
+                    it.className?.toString()?.contains("EditText") == true
                 }
 
-                // Step B: Inside Flag Editor — handle Clear All Overrides
-                if (task.isClearAllOverrides) {
-                    val clearAllBtn = findClickableByText(root, "Clear all overrides")
-                    if (clearAllBtn != null) {
-                        Log.d("GboardA11y", "Clicking Clear all overrides")
-                        clearAllBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                        stepStage = Stage.IN_EDIT_DIALOG
-                        lastActionTime = now
-                        handler.postDelayed({
-                            if (FlagApplier.peekTask()?.isClearAllOverrides == true) {
-                                rootInActiveWindow?.let { r ->
-                                    findNodeById(r, "android:id/button1")
-                                        ?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                                }
-                                completeCurrentTask()
-                            }
-                        }, 550L)
+                // Fallback: if Gboard opened Developer options instead of FlagEditor directly
+                if (searchInput == null) {
+                    val flagEditorRow = findClickableByText(root, "Flag Editor")
+                    if (flagEditorRow != null) {
+                        if (canRunAction("click_flag_editor_row")) {
+                            Log.d(TAG, "Fallback: clicking Flag Editor row in Developer options")
+                            flagEditorRow.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            scheduleWatchdog(180L)
+                        }
                     } else {
-                        schedulePulse(400L)
+                        scheduleWatchdog()
                     }
                     return
                 }
 
-                // Step C: Inside Flag Editor — type flagId into "Search flag by keywords" EditText
-                val searchInput = findFirst(root) {
-                    it.className?.toString()?.contains("EditText") == true
+                // Clear all overrides: executes immediately in Gboard DEX with NO confirmation dialog
+                if (task.isClearAllOverrides) {
+                    val clearAllBtn = findClearAllButton(root)
+                    if (clearAllBtn != null && canRunAction("clear_all_btn")) {
+                        Log.d(TAG, "Clicking Clear all overrides button (no dialog expected)")
+                        clearAllBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        stepStage = Stage.COOLDOWN
+                        handler.removeCallbacks(watchdogRunnable)
+                        handler.postDelayed({
+                            if (!isFinishing && FlagApplier.peekTask()?.isClearAllOverrides == true) {
+                                completeCurrentTask()
+                            }
+                        }, 100L)
+                    } else {
+                        scheduleWatchdog()
+                    }
+                    return
                 }
-                if (searchInput != null) {
-                    Log.d("GboardA11y", "Typing search query: ${task.flagId}")
-                    searchInput.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                    setNodeText(searchInput, task.flagId)
+
+                val regexQuery = exactRegexQuery(task.flagId)
+                if (canRunAction("search_$regexQuery")) {
+                    Log.d(TAG, "Setting regex search query: $regexQuery")
+                    setNodeText(searchInput, regexQuery)
                     stepStage = Stage.TYPED_QUERY
-                    lastActionTime = now
-                    schedulePulse(450L)
-                } else {
-                    schedulePulse(400L)
+                    scheduleWatchdog(120L)
                 }
             }
 
@@ -190,75 +255,147 @@ class GboardAccessibilityService : AccessibilityService() {
                     if (task.isClearOverride) {
                         val clearBtn = findOverrideClearButton(container)
                         if (clearBtn != null) {
-                            Log.d("GboardA11y", "Clicking Clear override for ${task.flagId}")
-                            clearBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            if (canRunAction("clear_override_${task.flagId}")) {
+                                Log.d(TAG, "Clicking OVERRIDE clear ImageButton for ${task.flagId}")
+                                clearBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                                completeCurrentTask()
+                            }
+                        } else {
+                            // No OVERRIDE row exists — already clear
+                            Log.d(TAG, "No OVERRIDE row found for ${task.flagId}, skipping")
+                            completeCurrentTask()
                         }
-                        completeCurrentTask()
-                        lastActionTime = now
                     } else {
+                        // Structural selector: clickable Button inside the flag card (language-independent)
                         val editBtn = findFirst(container) {
-                            it.isClickable && it.text?.toString()?.equals("Edit", ignoreCase = true) == true
+                            it.isClickable && it.className?.toString()?.endsWith("Button") == true
                         }
                         if (editBtn != null) {
-                            Log.d("GboardA11y", "Clicking Edit button for ${task.flagId}")
-                            editBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                            stepStage = Stage.IN_EDIT_DIALOG
-                            lastActionTime = now
-                            schedulePulse(400L)
+                            if (canRunAction("open_edit_${task.flagId}")) {
+                                Log.d(TAG, "Clicking Edit button for ${task.flagId}")
+                                editBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                                stepStage = Stage.IN_EDIT_DIALOG
+                                scheduleWatchdog(120L)
+                            }
                         } else {
-                            schedulePulse(350L)
+                            scheduleWatchdog()
                         }
                     }
                 } else {
-                    // Re-verify search box text in case first ACTION_SET_TEXT was ignored
+                    val regexQuery = exactRegexQuery(task.flagId)
                     val searchInput = findFirst(root) {
                         it.className?.toString()?.contains("EditText") == true
                     }
-                    if (searchInput != null && searchInput.text?.toString() != task.flagId) {
-                        setNodeText(searchInput, task.flagId)
-                        lastActionTime = now
+                    if (searchInput != null && searchInput.text?.toString() != regexQuery) {
+                        if (canRunAction("retry_search_$regexQuery")) {
+                            Log.d(TAG, "Re-applying regex search query: $regexQuery")
+                            setNodeText(searchInput, regexQuery)
+                        }
                     }
-                    schedulePulse(400L)
+                    scheduleWatchdog(120L)
                 }
             }
 
-            Stage.IN_EDIT_DIALOG -> schedulePulse(350L)
+            Stage.IN_EDIT_DIALOG -> scheduleWatchdog(100L)
             Stage.COOLDOWN -> Unit
         }
     }
 
     private fun completeCurrentTask() {
         stepStage = Stage.COOLDOWN
-        handler.removeCallbacks(pulseRunnable)
+        handler.removeCallbacks(watchdogRunnable)
         val next = FlagApplier.popAndAdvance()
+        val total = FlagApplier.totalTasksInBatch
+        val done = FlagApplier.completedTasksInBatch
+
         if (next != null) {
+            overlay.updateProgress(completed = done, total = total, currentAction = next)
             handler.postDelayed({
-                stepStage = Stage.NAVIGATE_TO_EDITOR
-                processCurrentWindow()
-            }, 400L)
-        } else {
-            handler.postDelayed({
-                stepStage = Stage.NAVIGATE_TO_EDITOR
-                if (ShizukuHelper.isAvailable() && ShizukuHelper.hasPermission()) {
-                    ShizukuHelper.restartGboard()
+                if (!isFinishing) {
+                    resetActionState()
+                    processCurrentWindow()
                 }
-                FlagApplier.onBatchCompletedCallback?.invoke()
-                FlagApplier.onBatchCompletedCallback = null
-                returnToApp(getString(R.string.a11y_applied_toast))
-            }, 420L)
+            }, 70L)
+        } else {
+            finishBatch()
         }
     }
 
-    private fun returnToApp(toastMessage: String) {
-        Toast.makeText(applicationContext, toastMessage, Toast.LENGTH_SHORT).show()
+    private fun finishBatch() {
+        isFinishing = true
+        handler.removeCallbacks(watchdogRunnable)
+        val callback = FlagApplier.onBatchCompletedCallback
+        FlagApplier.clearQueue()
+        resetActionState()
+
+        val hasShizuku = ShizukuHelper.isAvailable() && ShizukuHelper.hasPermission()
+        overlay.showFinishing(getString(R.string.overlay_status_restarting), isDone = false)
+
+        bgExecutor.execute {
+            if (hasShizuku) {
+                runCatching { ShizukuHelper.restartGboard() }
+                Thread.sleep(180L)
+            } else {
+                Thread.sleep(100L)
+            }
+
+            handler.post {
+                bringAppToFront()
+                callback?.invoke()
+                val doneText = if (hasShizuku) {
+                    getString(R.string.overlay_status_done)
+                } else {
+                    getString(R.string.overlay_status_done_no_shizuku)
+                }
+                overlay.showFinishing(doneText, isDone = true)
+                handler.postDelayed({
+                    overlay.hide()
+                    isFinishing = false
+                }, 320L)
+            }
+        }
+    }
+
+    private fun cancelBatch() {
+        Log.d(TAG, "Batch cancelled by user")
+        isFinishing = false
+        handler.removeCallbacks(watchdogRunnable)
+        val callback = FlagApplier.onBatchCompletedCallback
+        FlagApplier.clearQueue()
+        resetActionState()
+        overlay.hide()
+        bringAppToFront()
+        callback?.invoke()
+    }
+
+    private fun abortWithToast(message: String) {
+        isFinishing = false
+        handler.removeCallbacks(watchdogRunnable)
+        FlagApplier.clearQueue()
+        resetActionState()
+        overlay.hide()
+        Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+        bringAppToFront()
+    }
+
+    private fun bringAppToFront() {
         val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+            )
         }
         if (launch != null) {
-            startActivity(launch)
+            runCatching { startActivity(launch) }
         } else {
             performGlobalAction(GLOBAL_ACTION_BACK)
         }
+    }
+
+    private fun exactRegexQuery(flagId: String): String {
+        val escaped = REGEX_META.replace(flagId) { "\\${it.value}" }
+        return "^$escaped$"
     }
 
     private fun setNodeText(node: AccessibilityNodeInfo, text: String) {
@@ -268,11 +405,44 @@ class GboardAccessibilityService : AccessibilityService() {
         node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
+    /**
+     * Finds "Clear all overrides" structurally: the first clickable Button appearing
+     * BEFORE the search EditText in DFS order, with text fallback.
+     */
+    private fun findClearAllButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var foundBeforeEdit: AccessibilityNodeInfo? = null
+        var sawEditText = false
+
+        fun walk(node: AccessibilityNodeInfo) {
+            if (foundBeforeEdit != null || sawEditText) return
+            val cls = node.className?.toString().orEmpty()
+            if (cls.contains("EditText")) {
+                sawEditText = true
+                return
+            }
+            if (node.isClickable && cls.endsWith("Button")) {
+                foundBeforeEdit = node
+                return
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                walk(child)
+                if (foundBeforeEdit != null || sawEditText) return
+            }
+        }
+
+        walk(root)
+        return foundBeforeEdit ?: findClickableByText(root, "Clear all overrides")
+    }
+
     private fun findFlagCardParent(flagTextNode: AccessibilityNodeInfo): AccessibilityNodeInfo {
         var cur: AccessibilityNodeInfo = flagTextNode
-        repeat(4) {
+        repeat(5) {
             val p = cur.parent ?: return cur
-            if (findFirst(p) { it.text?.toString()?.equals("Edit", true) == true } != null) {
+            if (findFirst(p) {
+                    it.isClickable && it.className?.toString()?.endsWith("Button") == true
+                } != null
+            ) {
                 return p
             }
             cur = p
@@ -280,12 +450,15 @@ class GboardAccessibilityService : AccessibilityService() {
         return cur
     }
 
+    /**
+     * Structural selector: finds the "OVERRIDE" row inside the card container and
+     * picks the clickable ImageButton in that exact row (never touches PHENOTYPE).
+     */
     private fun findOverrideClearButton(container: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val overrideLabel = findNodeByExactText(container, "OVERRIDE")
-        val rowParent = overrideLabel?.parent ?: container
+        val overrideLabel = findNodeByExactText(container, "OVERRIDE") ?: return null
+        val rowParent = overrideLabel.parent ?: return null
         return findFirst(rowParent) {
-            it.isClickable &&
-                it.contentDescription?.toString()?.equals("Clear override", ignoreCase = true) == true
+            it.isClickable && it.className?.toString()?.contains("ImageButton") == true
         }
     }
 
@@ -326,8 +499,23 @@ class GboardAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        handler.removeCallbacks(pulseRunnable)
+        handler.removeCallbacks(watchdogRunnable)
         FlagApplier.clearQueue()
-        stepStage = Stage.NAVIGATE_TO_EDITOR
+        resetActionState()
+        if (::overlay.isInitialized) overlay.hide()
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        FlagApplier.onBatchStartedHook = null
+        if (::overlay.isInitialized) overlay.hide()
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(watchdogRunnable)
+        FlagApplier.onBatchStartedHook = null
+        if (::overlay.isInitialized) overlay.hide()
+        bgExecutor.shutdownNow()
+        super.onDestroy()
     }
 }

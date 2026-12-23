@@ -105,8 +105,6 @@
     <string name="a11y_service_label">Gboard Dev Reloaded Auto-Apply</string>
     <string name="a11y_service_desc">Automates Gboard FlagEditorFragment edits and override deletions without root.</string>
     <string name="a11y_section_title">Auto-Apply (Non-Root)</string>
-    <string name="a11y_status_on">Accessibility Service enabled</string>
-    <string name="a11y_status_off">Accessibility Service disabled (manual fallback)</string>
     <string name="a11y_open_settings">Enable in Accessibility</string>
     <string name="copy">Copy</string>
     <string name="value_for_backup">New OVERRIDE value</string>
@@ -119,7 +117,6 @@
     <string name="deps_count">Deps: %1$d</string>
     <string name="gboard_not_found">Gboard not installed</string>
     <string name="copied_toast">Copied: %1$s</string>
-    <string name="a11y_applied_toast">Changes applied</string>
     <string name="a11y_timeout_toast">Auto-apply timeout: %1$s</string>
     <string name="network_error">Network error</string>
     <string name="live_stats_summary">Flags: %1$d • OVERRIDE: %2$d • PHENOTYPE: %3$d</string>
@@ -156,8 +153,6 @@
     <string name="overlay_status_clearing_all">Clearing all overrides…</string>
     <string name="overlay_status_restarting">Restarting Gboard…</string>
     <string name="overlay_status_verifying">Re-checking live FlagManager…</string>
-    <string name="overlay_status_done">Done • Verified via Shizuku</string>
-    <string name="overlay_status_done_no_shizuku">Done</string>
     <string name="overlay_verified_all">Verified: %1$d of %2$d changes applied and active</string>
     <string name="overlay_verified_partial">Verified: %1$d of %2$d applied (%3$d unchanged or read-only)</string>
     <string name="overlay_verified_clear_all">Verified: all overrides cleared and Gboard restarted</string>

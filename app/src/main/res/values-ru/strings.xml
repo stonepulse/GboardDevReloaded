@@ -105,8 +105,6 @@
     <string name="a11y_service_label">Gboard Dev Reloaded (Авто-применение)</string>
     <string name="a11y_service_desc">Автоматически вносит и удаляет OVERRIDE в FlagEditorFragment Gboard без Root.</string>
     <string name="a11y_section_title">Авто-применение (без Root)</string>
-    <string name="a11y_status_on">Служба Accessibility включена</string>
-    <string name="a11y_status_off">Служба выключена (ручной режим)</string>
     <string name="a11y_open_settings">Включить в Спец. возможностях</string>
     <string name="copy">Копировать</string>
     <string name="value_for_backup">Новое значение OVERRIDE</string>
@@ -119,7 +117,6 @@
     <string name="deps_count">Зависимостей: %1$d</string>
     <string name="gboard_not_found">Gboard не установлен</string>
     <string name="copied_toast">Скопировано: %1$s</string>
-    <string name="a11y_applied_toast">Изменения применены</string>
     <string name="a11y_timeout_toast">Таймаут авто-применения: %1$s</string>
     <string name="network_error">Ошибка сети</string>
     <string name="live_stats_summary">Флагов: %1$d • OVERRIDE: %2$d • PHENOTYPE: %3$d</string>
@@ -156,8 +153,6 @@
     <string name="overlay_status_clearing_all">Сброс всех переопределений…</string>
     <string name="overlay_status_restarting">Перезапуск Gboard…</string>
     <string name="overlay_status_verifying">Перепроверка живого FlagManager…</string>
-    <string name="overlay_status_done">Готово • проверено через Shizuku</string>
-    <string name="overlay_status_done_no_shizuku">Готово</string>
     <string name="overlay_verified_all">Проверено: %1$d из %2$d изменений применились и вступили в силу</string>
     <string name="overlay_verified_partial">Проверено: %1$d из %2$d применено (%3$d не изменились / защищены)</string>
     <string name="overlay_verified_clear_all">Проверено: все переопределения сброшены, изменения вступили в силу</string>

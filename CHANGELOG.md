@@ -1,5 +1,27 @@
 # Changelog
 
+## v2.5.2
+
+- Fixed a compatibility issue when reading installed Gboard info on Android 12L.
+- Switched to modern Android 12+ backup rules that preserve user notes, snapshots, and watchlist settings while excluding temporary cache files.
+- Removed unused preview dependencies, unused text strings, redundant library metadata, and legacy signing data to keep the APK clean and compact (~2.8 MB).
+- Refreshed app documentation, screenshots, and icon previews in EN and RU.
+
+## v2.5.1
+
+- Fixed an issue where applying changes could select the wrong control inside a flag card instead of opening the edit dialog.
+- Improved reliability when saving flag changes before Gboard restarts so updates are written and confirmed cleanly.
+- Changing the app icon style or theme no longer closes the app immediately; the new icon applies when you leave the app.
+
+## v2.5.0
+
+- Smoother fast-scrolling in long flag lists.
+- Gboard settings no longer remain open in the background after applying changes.
+- Updated progress and confirmation overlay with a reverse wave countdown, recent action list, and automatic verification that changes took effect.
+- Redesigned high-contrast Material 3 Expressive app icons with explicit Auto / Light / Dark choice in Settings.
+- Added importing and applying flag profiles from JSON or TXT files in Settings with preview, compatibility warnings, and automatic backup.
+- Updated built-in and online flag catalog with expanded verified descriptions, phone-ready presets, and compatibility checks.
+
 ## v2.4.0
 
 - Updated interface to Material 3 Expressive: floating bottom navigation, morphing chips and grouped switches, grouped settings and backup cards, and pull-to-refresh.

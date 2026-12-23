@@ -1,6 +1,7 @@
 package com.gboarddev.data.kb
 
 import android.content.Context
+import androidx.core.content.edit
 import com.gboarddev.R
 import com.gboarddev.data.model.GboardFlag
 import com.gboarddev.data.model.PopularFeature
@@ -54,7 +55,7 @@ class KnowledgeBaseRepository(private val context: Context) {
         prefs.getString("ota_url", DEFAULT_OTA_URL) ?: DEFAULT_OTA_URL
 
     fun setOtaUrl(url: String) {
-        prefs.edit().putString("ota_url", url.trim()).apply()
+        prefs.edit { putString("ota_url", url.trim()) }
     }
 
     fun loadBundle(): KnowledgeBaseBundle {

@@ -21,8 +21,8 @@ android {
         applicationId = "com.gboarddev.next"
         minSdk = 32
         targetSdk = 36
-        versionCode = 251
-        versionName = "2.5.1"
+        versionCode = 252
+        versionName = "2.5.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -41,7 +41,7 @@ android {
                 storePassword = localProps.getProperty("RELEASE_STORE_PASSWORD")
                 keyAlias = localProps.getProperty("RELEASE_KEY_ALIAS")
                 keyPassword = localProps.getProperty("RELEASE_KEY_PASSWORD")
-                enableV1Signing = true
+                enableV1Signing = false
                 enableV2Signing = true
                 enableV3Signing = true
             }
@@ -69,12 +69,22 @@ android {
         compose = true
     }
 
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     packaging {
         resources {
             excludes += setOf(
                 "/META-INF/{AL2.0,LGPL2.1}",
                 "META-INF/**/LICENSE.txt",
                 "META-INF/*.kotlin_module",
+                "/META-INF/*.version",
+                "/META-INF/version-control-info.textproto",
+                "/META-INF/com/android/build/gradle/app-metadata.properties",
+                "/META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                "/kotlin-tooling-metadata.json",
                 "DebugProbesKt.bin",
                 "kotlin/**"
             )
@@ -96,7 +106,6 @@ dependencies {
 
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.animation)
     implementation(libs.androidx.compose.material3)

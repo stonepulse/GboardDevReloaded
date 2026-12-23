@@ -2,6 +2,7 @@ package com.gboarddev.data.dex
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import com.gboarddev.data.model.ExtractedFlagEntry
 import com.gboarddev.data.model.FlagSnapshot
 import com.gboarddev.data.model.FlagType
@@ -46,7 +47,12 @@ object GboardDexParser {
     fun getInstalledGboardInfo(context: Context): InstalledGboardInfo? {
         return try {
             val pm = context.packageManager
-            val pkg = pm.getPackageInfo(GBOARD_PACKAGE, PackageManager.PackageInfoFlags.of(0))
+            val pkg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(GBOARD_PACKAGE, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(GBOARD_PACKAGE, 0)
+            }
             val appInfo = pkg.applicationInfo ?: return null
             val vName = pkg.versionName ?: "unknown"
             val shortV = vName.split(".").take(3).joinToString(".")

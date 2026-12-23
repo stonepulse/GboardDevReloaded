@@ -38,6 +38,7 @@ class GboardAccessibilityService : AccessibilityService() {
     private var stepStage = Stage.NAVIGATE_TO_EDITOR
     private var lastActionKey: String = ""
     private var lastActionAt: Long = 0L
+    private var editClickedAt: Long = 0L
     private var isFinishing = false
     private val executedActions = mutableListOf<PendingFlagAction>()
 
@@ -86,6 +87,7 @@ class GboardAccessibilityService : AccessibilityService() {
         stepStage = Stage.NAVIGATE_TO_EDITOR
         lastActionKey = ""
         lastActionAt = 0L
+        editClickedAt = 0L
     }
 
     private fun canRunAction(key: String): Boolean {
@@ -271,14 +273,13 @@ class GboardAccessibilityService : AccessibilityService() {
                             completeCurrentTask()
                         }
                     } else {
-                        // Structural selector: clickable Button inside the flag card (language-independent)
-                        val editBtn = findFirst(container) {
-                            it.isClickable && it.className?.toString()?.endsWith("Button") == true
-                        }
+                        // Structural selector: true clickable Button inside the flag card (excludes ImageButton)
+                        val editBtn = findFirst(container) { isTextButton(it) }
                         if (editBtn != null) {
                             if (canRunAction("open_edit_${task.flagId}")) {
                                 Log.d(TAG, "Clicking Edit button for ${task.flagId}")
                                 editBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                                editClickedAt = System.currentTimeMillis()
                                 stepStage = Stage.IN_EDIT_DIALOG
                                 scheduleWatchdog(120L)
                             }
@@ -301,7 +302,14 @@ class GboardAccessibilityService : AccessibilityService() {
                 }
             }
 
-            Stage.IN_EDIT_DIALOG -> scheduleWatchdog(100L)
+            Stage.IN_EDIT_DIALOG -> {
+                if (editClickedAt > 0L && System.currentTimeMillis() - editClickedAt > 900L) {
+                    stepStage = Stage.TYPED_QUERY
+                    lastActionKey = ""
+                    editClickedAt = 0L
+                }
+                scheduleWatchdog(100L)
+            }
             Stage.COOLDOWN -> Unit
         }
     }
@@ -353,22 +361,28 @@ class GboardAccessibilityService : AccessibilityService() {
 
         bgExecutor.execute {
             if (hasShizuku) {
-                runCatching { ShizukuHelper.restartGboard() }
-                Thread.sleep(450L)
+                // Give Gboard's AlertDialog OnClickListener time to enqueue the override write
+                Thread.sleep(350L)
+                // Send SettingsActivity through onPause/onStop so SharedPreferences fsyncs to disk
                 handler.post {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
                     bringAppToFront()
+                }
+                Thread.sleep(450L)
+                runCatching { ShizukuHelper.restartGboard() }
+                Thread.sleep(700L)
+                handler.post {
                     overlay.showVerifying()
                 }
 
                 val reader = ShizukuFlagReader(applicationContext)
-                var liveFlags = runCatching {
-                    runBlocking { reader.readCurrentState() }.flags
-                }.getOrDefault(emptyList())
-                if (liveFlags.isEmpty()) {
-                    Thread.sleep(450L)
+                var liveFlags = emptyList<com.gboarddev.data.model.ExtractedFlagEntry>()
+                for (attempt in 1..3) {
                     liveFlags = runCatching {
                         runBlocking { reader.readCurrentState() }.flags
                     }.getOrDefault(emptyList())
+                    if (liveFlags.isNotEmpty()) break
+                    if (attempt < 3) Thread.sleep(500L)
                 }
 
                 val isClearAll = batchCopy.any { it.isClearAllOverrides }
@@ -408,6 +422,8 @@ class GboardAccessibilityService : AccessibilityService() {
                     detailLines = failed.take(5)
                 }
 
+                Log.d(TAG, "Verification result: allVerified=$allVerified summary=$summaryText")
+
                 handler.post {
                     callback?.invoke()
                     overlay.showVerifiedResult(
@@ -421,7 +437,7 @@ class GboardAccessibilityService : AccessibilityService() {
                     )
                 }
             } else {
-                Thread.sleep(100L)
+                Thread.sleep(350L)
                 handler.post {
                     performGlobalAction(GLOBAL_ACTION_BACK)
                     handler.postDelayed({
@@ -509,7 +525,7 @@ class GboardAccessibilityService : AccessibilityService() {
                 sawEditText = true
                 return
             }
-            if (node.isClickable && cls.endsWith("Button")) {
+            if (isTextButton(node)) {
                 foundBeforeEdit = node
                 return
             }
@@ -528,15 +544,17 @@ class GboardAccessibilityService : AccessibilityService() {
         var cur: AccessibilityNodeInfo = flagTextNode
         repeat(5) {
             val p = cur.parent ?: return cur
-            if (findFirst(p) {
-                    it.isClickable && it.className?.toString()?.endsWith("Button") == true
-                } != null
-            ) {
+            if (findFirst(p) { isTextButton(it) } != null) {
                 return p
             }
             cur = p
         }
         return cur
+    }
+
+    private fun isTextButton(node: AccessibilityNodeInfo): Boolean {
+        val cls = node.className?.toString().orEmpty()
+        return node.isClickable && cls.endsWith("Button") && !cls.contains("ImageButton")
     }
 
     /**

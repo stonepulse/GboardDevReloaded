@@ -462,13 +462,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun switchIconStyle(minimal: Boolean) {
         val theme = _uiState.value.iconThemeMode
-        IconStyleHelper.setIconConfig(getApplication(), minimal = minimal, themeMode = theme)
+        IconStyleHelper.scheduleIconConfig(getApplication(), minimal = minimal, themeMode = theme)
         _uiState.update { it.copy(isMinimalIcon = minimal) }
     }
 
     fun switchIconTheme(themeMode: IconThemeMode) {
         val minimal = _uiState.value.isMinimalIcon
-        IconStyleHelper.setIconConfig(getApplication(), minimal = minimal, themeMode = themeMode)
+        IconStyleHelper.scheduleIconConfig(getApplication(), minimal = minimal, themeMode = themeMode)
         _uiState.update { it.copy(iconThemeMode = themeMode) }
     }
 

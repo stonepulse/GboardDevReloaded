@@ -21,8 +21,8 @@ android {
         applicationId = "com.gboarddev.next"
         minSdk = 32
         targetSdk = 36
-        versionCode = 250
-        versionName = "2.5.0"
+        versionCode = 251
+        versionName = "2.5.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

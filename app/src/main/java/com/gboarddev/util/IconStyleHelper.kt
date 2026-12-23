@@ -28,7 +28,10 @@ object IconStyleHelper {
         ALIAS_MINIMAL_DARK to (true to IconThemeMode.DARK)
     )
 
-    fun getCurrentConfig(context: Context): Pair<Boolean, IconThemeMode> {
+    @Volatile
+    private var pendingConfig: Pair<Boolean, IconThemeMode>? = null
+
+    private fun getAppliedConfig(context: Context): Pair<Boolean, IconThemeMode> {
         val pm = context.packageManager
         for ((alias, config) in ALL_ALIASES) {
             val state = pm.getComponentEnabledSetting(ComponentName(context.packageName, alias))
@@ -37,6 +40,22 @@ object IconStyleHelper {
             }
         }
         return false to IconThemeMode.AUTO
+    }
+
+    fun getCurrentConfig(context: Context): Pair<Boolean, IconThemeMode> =
+        pendingConfig ?: getAppliedConfig(context)
+
+    fun scheduleIconConfig(context: Context, minimal: Boolean, themeMode: IconThemeMode) {
+        val desired = minimal to themeMode
+        pendingConfig = if (desired == getAppliedConfig(context)) null else desired
+    }
+
+    fun applyPendingIfNeeded(context: Context) {
+        val target = pendingConfig ?: return
+        pendingConfig = null
+        if (target != getAppliedConfig(context)) {
+            setIconConfig(context, minimal = target.first, themeMode = target.second)
+        }
     }
 
     fun isMinimalEnabled(context: Context): Boolean = getCurrentConfig(context).first

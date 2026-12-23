@@ -1,0 +1,47 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M40,36 L68,36 C71.3,36 74,38.7 74,42 L74,54.5 C74,57.8 71.3,60.5 68,60.5 L40,60.5 C36.7,60.5 34,57.8 34,54.5 L34,42 C34,38.7 36.7,36 40,36 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="34"
+                android:startY="36"
+                android:endX="74"
+                android:endY="60.5"
+                android:type="linear">
+                <item android:offset="0" android:color="@color/ic_light_keyblock_start" />
+                <item android:offset="1" android:color="@color/ic_light_keyblock_end" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:strokeColor="@color/ic_light_prompt_fg"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:pathData="M44.5,44.5 L53.5,44.5 M60,44.5 L63.5,44.5" />
+    <path
+        android:strokeColor="@color/ic_light_prompt_fg"
+        android:strokeWidth="2.4"
+        android:pathData="M56.8,44.5 m-2.6,0 a2.6,2.6 0,1 1,5.2 0 a2.6,2.6 0,1 1,-5.2 0" />
+    <path
+        android:strokeColor="@color/ic_light_prompt_fg"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:pathData="M44.5,52 L48,52 M54.5,52 L63.5,52" />
+    <path
+        android:strokeColor="@color/ic_light_prompt_fg"
+        android:strokeWidth="2.4"
+        android:pathData="M51.2,52 m-2.6,0 a2.6,2.6 0,1 1,5.2 0 a2.6,2.6 0,1 1,-5.2 0" />
+    <path
+        android:fillColor="@color/ic_light_circle_btn"
+        android:pathData="M38.2,68.2 m-4.2,0 a4.2,4.2 0,1 1,8.4 0 a4.2,4.2 0,1 1,-8.4 0" />
+    <path
+        android:fillColor="@color/ic_light_space_bg"
+        android:pathData="M49,64 L59,64 C61.3,64 63.2,65.9 63.2,68.2 C63.2,70.5 61.3,72.4 59,72.4 L49,72.4 C46.7,72.4 44.8,70.5 44.8,68.2 C44.8,65.9 46.7,64 49,64 Z" />
+    <path
+        android:fillColor="@color/ic_light_circle_btn"
+        android:pathData="M69.8,68.2 m-4.2,0 a4.2,4.2 0,1 1,8.4 0 a4.2,4.2 0,1 1,-8.4 0" />
+</vector>

@@ -4,35 +4,79 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 
+enum class IconThemeMode {
+    AUTO,
+    LIGHT,
+    DARK
+}
+
 object IconStyleHelper {
 
-    private const val ALIAS_REGULAR = "com.gboarddev.MainActivityRegular"
-    private const val ALIAS_MINIMAL = "com.gboarddev.MainActivityMinimal"
+    private const val ALIAS_REGULAR_AUTO = "com.gboarddev.MainActivityRegular"
+    private const val ALIAS_MINIMAL_AUTO = "com.gboarddev.MainActivityMinimal"
+    private const val ALIAS_REGULAR_LIGHT = "com.gboarddev.MainActivityRegularLight"
+    private const val ALIAS_REGULAR_DARK = "com.gboarddev.MainActivityRegularDark"
+    private const val ALIAS_MINIMAL_LIGHT = "com.gboarddev.MainActivityMinimalLight"
+    private const val ALIAS_MINIMAL_DARK = "com.gboarddev.MainActivityMinimalDark"
 
-    fun isMinimalEnabled(context: Context): Boolean {
+    private val ALL_ALIASES = listOf(
+        ALIAS_REGULAR_AUTO to (false to IconThemeMode.AUTO),
+        ALIAS_MINIMAL_AUTO to (true to IconThemeMode.AUTO),
+        ALIAS_REGULAR_LIGHT to (false to IconThemeMode.LIGHT),
+        ALIAS_REGULAR_DARK to (false to IconThemeMode.DARK),
+        ALIAS_MINIMAL_LIGHT to (true to IconThemeMode.LIGHT),
+        ALIAS_MINIMAL_DARK to (true to IconThemeMode.DARK)
+    )
+
+    fun getCurrentConfig(context: Context): Pair<Boolean, IconThemeMode> {
         val pm = context.packageManager
-        val state = pm.getComponentEnabledSetting(
-            ComponentName(context.packageName, ALIAS_MINIMAL)
-        )
-        return state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        for ((alias, config) in ALL_ALIASES) {
+            val state = pm.getComponentEnabledSetting(ComponentName(context.packageName, alias))
+            if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                return config
+            }
+        }
+        return false to IconThemeMode.AUTO
     }
 
-    fun setIconStyle(context: Context, minimal: Boolean) {
-        val pm = context.packageManager
-        val regularComp = ComponentName(context.packageName, ALIAS_REGULAR)
-        val minimalComp = ComponentName(context.packageName, ALIAS_MINIMAL)
+    fun isMinimalEnabled(context: Context): Boolean = getCurrentConfig(context).first
 
+    fun setIconStyle(context: Context, minimal: Boolean) {
+        val currentTheme = getCurrentConfig(context).second
+        setIconConfig(context, minimal = minimal, themeMode = currentTheme)
+    }
+
+    fun setIconTheme(context: Context, themeMode: IconThemeMode) {
+        val currentMinimal = getCurrentConfig(context).first
+        setIconConfig(context, minimal = currentMinimal, themeMode = themeMode)
+    }
+
+    /**
+     * Enables the target alias FIRST, then disables all other 5 aliases so launchers
+     * never drop the shortcut or retain a stale Day/Night cached bitmap.
+     */
+    fun setIconConfig(context: Context, minimal: Boolean, themeMode: IconThemeMode) {
+        val targetAlias = when {
+            !minimal && themeMode == IconThemeMode.AUTO -> ALIAS_REGULAR_AUTO
+            minimal && themeMode == IconThemeMode.AUTO -> ALIAS_MINIMAL_AUTO
+            !minimal && themeMode == IconThemeMode.LIGHT -> ALIAS_REGULAR_LIGHT
+            !minimal && themeMode == IconThemeMode.DARK -> ALIAS_REGULAR_DARK
+            minimal && themeMode == IconThemeMode.LIGHT -> ALIAS_MINIMAL_LIGHT
+            else -> ALIAS_MINIMAL_DARK
+        }
+        val pm = context.packageManager
         pm.setComponentEnabledSetting(
-            regularComp,
-            if (minimal) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-            else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            ComponentName(context.packageName, targetAlias),
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
             PackageManager.DONT_KILL_APP
         )
-        pm.setComponentEnabledSetting(
-            minimalComp,
-            if (minimal) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-            else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-            PackageManager.DONT_KILL_APP
-        )
+        for ((alias, _) in ALL_ALIASES) {
+            if (alias == targetAlias) continue
+            pm.setComponentEnabledSetting(
+                ComponentName(context.packageName, alias),
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        }
     }
 }

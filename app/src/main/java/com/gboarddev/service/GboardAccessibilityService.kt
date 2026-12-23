@@ -11,8 +11,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 import com.gboarddev.R
 import com.gboarddev.data.dex.GboardDexParser
+import com.gboarddev.data.dex.ShizukuFlagReader
+import com.gboarddev.data.model.PendingFlagAction
 import com.gboarddev.util.FlagApplier
 import com.gboarddev.util.ShizukuHelper
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.Executors
 
 /**
@@ -36,6 +39,7 @@ class GboardAccessibilityService : AccessibilityService() {
     private var lastActionKey: String = ""
     private var lastActionAt: Long = 0L
     private var isFinishing = false
+    private val executedActions = mutableListOf<PendingFlagAction>()
 
     private val watchdogRunnable = Runnable { processCurrentWindow() }
 
@@ -59,6 +63,7 @@ class GboardAccessibilityService : AccessibilityService() {
         overlay = ApplyingOverlayController(this)
         FlagApplier.onBatchStartedHook = { total, first ->
             isFinishing = false
+            synchronized(executedActions) { executedActions.clear() }
             resetActionState()
             Log.d(TAG, "Batch started: total=$total first=${first.flagId} -> ${first.newValue ?: "CLEAR"}")
             overlay.show(total, first, onCancel = { cancelBatch() })
@@ -304,12 +309,21 @@ class GboardAccessibilityService : AccessibilityService() {
     private fun completeCurrentTask() {
         stepStage = Stage.COOLDOWN
         handler.removeCallbacks(watchdogRunnable)
+        val finished = FlagApplier.peekTask()
+        if (finished != null) {
+            synchronized(executedActions) { executedActions.add(finished) }
+        }
         val next = FlagApplier.popAndAdvance()
         val total = FlagApplier.totalTasksInBatch
         val done = FlagApplier.completedTasksInBatch
 
-        if (next != null) {
-            overlay.updateProgress(completed = done, total = total, currentAction = next)
+        if (next != null && finished != null) {
+            overlay.recordCompletedAndAdvance(
+                completedAction = finished,
+                completed = done,
+                total = total,
+                nextAction = next
+            )
             handler.postDelayed({
                 if (!isFinishing) {
                     resetActionState()
@@ -317,6 +331,9 @@ class GboardAccessibilityService : AccessibilityService() {
                 }
             }, 70L)
         } else {
+            if (finished != null) {
+                overlay.recordLastCompleted(finished, total)
+            }
             finishBatch()
         }
     }
@@ -324,34 +341,103 @@ class GboardAccessibilityService : AccessibilityService() {
     private fun finishBatch() {
         isFinishing = true
         handler.removeCallbacks(watchdogRunnable)
+        val batchCopy = synchronized(executedActions) {
+            executedActions.toList().also { executedActions.clear() }
+        }
         val callback = FlagApplier.onBatchCompletedCallback
         FlagApplier.clearQueue()
         resetActionState()
 
         val hasShizuku = ShizukuHelper.isAvailable() && ShizukuHelper.hasPermission()
-        overlay.showFinishing(getString(R.string.overlay_status_restarting), isDone = false)
+        overlay.showRestarting()
 
         bgExecutor.execute {
             if (hasShizuku) {
                 runCatching { ShizukuHelper.restartGboard() }
-                Thread.sleep(180L)
+                Thread.sleep(450L)
+                handler.post {
+                    bringAppToFront()
+                    overlay.showVerifying()
+                }
+
+                val reader = ShizukuFlagReader(applicationContext)
+                var liveFlags = runCatching {
+                    runBlocking { reader.readCurrentState() }.flags
+                }.getOrDefault(emptyList())
+                if (liveFlags.isEmpty()) {
+                    Thread.sleep(450L)
+                    liveFlags = runCatching {
+                        runBlocking { reader.readCurrentState() }.flags
+                    }.getOrDefault(emptyList())
+                }
+
+                val isClearAll = batchCopy.any { it.isClearAllOverrides }
+                val summaryText: String
+                val detailLines: List<String>
+                val allVerified: Boolean
+
+                if (isClearAll) {
+                    val remaining = liveFlags.count { it.layers.overrideValue != null }
+                    allVerified = liveFlags.isNotEmpty() && remaining == 0
+                    summaryText = if (allVerified) {
+                        getString(R.string.overlay_verified_clear_all)
+                    } else {
+                        getString(R.string.overlay_verified_partial, 0, 1, remaining.coerceAtLeast(1))
+                    }
+                    detailLines = emptyList()
+                } else {
+                    val liveMap = liveFlags.associateBy { it.name }
+                    val failed = mutableListOf<String>()
+                    var okCount = 0
+                    for (act in batchCopy) {
+                        val live = liveMap[act.flagId]
+                        val ok = when {
+                            live == null -> false
+                            act.isClearOverride -> live.layers.overrideValue == null
+                            else -> live.layers.overrideValue == act.newValue ||
+                                live.layers.finalValue == act.newValue
+                        }
+                        if (ok) okCount++ else failed.add("• ${act.flagId}")
+                    }
+                    allVerified = failed.isEmpty()
+                    summaryText = if (allVerified) {
+                        getString(R.string.overlay_verified_all, okCount, batchCopy.size)
+                    } else {
+                        getString(R.string.overlay_verified_partial, okCount, batchCopy.size, failed.size)
+                    }
+                    detailLines = failed.take(5)
+                }
+
+                handler.post {
+                    callback?.invoke()
+                    overlay.showVerifiedResult(
+                        summaryText = summaryText,
+                        detailLines = detailLines,
+                        allVerified = allVerified,
+                        onDismiss = {
+                            overlay.hide()
+                            isFinishing = false
+                        }
+                    )
+                }
             } else {
                 Thread.sleep(100L)
-            }
-
-            handler.post {
-                bringAppToFront()
-                callback?.invoke()
-                val doneText = if (hasShizuku) {
-                    getString(R.string.overlay_status_done)
-                } else {
-                    getString(R.string.overlay_status_done_no_shizuku)
+                handler.post {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    handler.postDelayed({
+                        bringAppToFront()
+                        callback?.invoke()
+                        overlay.showVerifiedResult(
+                            summaryText = getString(R.string.overlay_verified_no_shizuku, batchCopy.size),
+                            detailLines = emptyList(),
+                            allVerified = true,
+                            onDismiss = {
+                                overlay.hide()
+                                isFinishing = false
+                            }
+                        )
+                    }, 60L)
                 }
-                overlay.showFinishing(doneText, isDone = true)
-                handler.postDelayed({
-                    overlay.hide()
-                    isFinishing = false
-                }, 320L)
             }
         }
     }
@@ -364,7 +450,8 @@ class GboardAccessibilityService : AccessibilityService() {
         FlagApplier.clearQueue()
         resetActionState()
         overlay.hide()
-        bringAppToFront()
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        handler.postDelayed({ bringAppToFront() }, 60L)
         callback?.invoke()
     }
 
@@ -375,13 +462,15 @@ class GboardAccessibilityService : AccessibilityService() {
         resetActionState()
         overlay.hide()
         Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
-        bringAppToFront()
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        handler.postDelayed({ bringAppToFront() }, 60L)
     }
 
     private fun bringAppToFront() {
         val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_NO_ANIMATION
             )

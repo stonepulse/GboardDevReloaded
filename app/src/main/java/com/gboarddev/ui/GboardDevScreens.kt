@@ -1,5 +1,7 @@
 package com.gboarddev.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -77,10 +79,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,9 +92,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -121,6 +130,8 @@ import com.gboarddev.ui.icons.AppIcons
 import com.gboarddev.ui.theme.LocalM3EEmphasizedTypography
 import com.gboarddev.ui.theme.M3ETokens
 import com.gboarddev.util.AppLanguage
+import com.gboarddev.util.IconThemeMode
+import com.gboarddev.util.ProfileImportPreview
 import com.gboarddev.util.FlagApplier
 import com.gboarddev.util.GboardLauncher
 import kotlinx.coroutines.launch
@@ -427,6 +438,7 @@ fun GboardDevApp(vm: MainViewModel = viewModel()) {
                                 shizukuHasPermission = state.shizukuHasPermission,
                                 accessibilityEnabled = state.accessibilityEnabled,
                                 isMinimalIcon = state.isMinimalIcon,
+                                iconThemeMode = state.iconThemeMode,
                                 appLanguage = state.appLanguage,
                                 kbUpdatedAt = state.kbUpdatedAt,
                                 kbSyncStatus = state.kbSyncStatus,
@@ -434,11 +446,13 @@ fun GboardDevApp(vm: MainViewModel = viewModel()) {
                                 otaUrl = state.otaUrl,
                                 onOpenAccessibilitySettings = { FlagApplier.openAccessibilitySettings(context) },
                                 onSwitchIconStyle = vm::switchIconStyle,
+                                onSwitchIconTheme = vm::switchIconTheme,
                                 onSelectLanguage = vm::setAppLanguage,
                                 onRefreshShizuku = vm::refreshShizukuStatus,
                                 onRestartGboard = vm::restartGboardViaShizuku,
                                 onSyncKb = vm::syncKnowledgeBase,
-                                onClearNotes = vm::clearAllUserNotes
+                                onClearNotes = vm::clearAllUserNotes,
+                                onPickProfileFile = vm::onProfileFilePicked
                             )
                         }
                     }
@@ -523,6 +537,17 @@ fun GboardDevApp(vm: MainViewModel = viewModel()) {
             liveOverridesCount = state.diagnostics.activeOverridesCount,
             onConfirm = vm::confirmSnapshotAndResetAllOverrides,
             onDismiss = { vm.setResetAllDialogVisible(false) }
+        )
+    }
+
+    val importPreview = state.profileImportPreview
+    if (importPreview != null) {
+        ProfileImportPreviewDialog(
+            preview = importPreview,
+            onToggleReplace = vm::setProfileImportReplaceMode,
+            onStageOnly = { vm.stageImportedProfile(importPreview) },
+            onApplyNow = { vm.applyImportedProfileNow(importPreview) },
+            onDismiss = vm::dismissProfileImportPreview
         )
     }
 
@@ -1007,7 +1032,7 @@ private fun CategoriesScreen(
                 contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 22.dp, bottom = 112.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(filtered, key = { it.id }) { flag ->
+                items(filtered, key = { it.id }, contentType = { "flag_card" }) { flag ->
                     FlagCard(
                         flag = flag,
                         pendingAction = pendingMap[flag.id],
@@ -1041,10 +1066,11 @@ private fun ExpressiveFastScroller(
     pendingIds: Set<String>,
     modifier: Modifier = Modifier
 ) {
-    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
+    var dragTargetIndex by remember { mutableIntStateOf(-1) }
 
     val thumbWidth by animateDpAsState(
         targetValue = if (isDragging) 14.dp else 6.dp,
@@ -1057,20 +1083,41 @@ private fun ExpressiveFastScroller(
         label = "thumbHeight"
     )
 
-    val listFraction by remember(items.size) {
+    val listFractionState = remember(items.size) {
         derivedStateOf {
             if (items.size <= 1) 0f
             else (listState.firstVisibleItemIndex.toFloat() / (items.size - 1).coerceAtLeast(1))
                 .coerceIn(0f, 1f)
         }
     }
-    val activeFraction = if (isDragging) dragFraction else listFraction
-    val currentIndex = (activeFraction * (items.size - 1)).roundToInt().coerceIn(0, (items.size - 1).coerceAtLeast(0))
-    val currentFlag = items.getOrNull(currentIndex)
-    val bubbleChar = when {
-        currentFlag == null -> ""
-        currentFlag.id in pendingIds || currentFlag.isOverriddenInGboard -> "★"
-        else -> currentFlag.id.firstOrNull()?.uppercaseChar()?.toString().orEmpty()
+    val bubbleChar by remember(items, pendingIds) {
+        derivedStateOf {
+            if (items.isEmpty()) ""
+            else {
+                val frac = if (isDragging) dragFraction else listFractionState.value
+                val idx = (frac * (items.size - 1)).roundToInt().coerceIn(0, items.lastIndex)
+                val flag = items[idx]
+                if (flag.id in pendingIds || flag.isOverriddenInGboard) "★"
+                else flag.id.firstOrNull()?.uppercaseChar()?.toString().orEmpty()
+            }
+        }
+    }
+
+    // Single deduplicated scroll driver — eliminates coroutine churn & drag jank across 2,100+ items
+    LaunchedEffect(isDragging, items.size) {
+        if (!isDragging || items.isEmpty()) return@LaunchedEffect
+        snapshotFlow { dragTargetIndex }
+            .filter { it >= 0 }
+            .distinctUntilChanged()
+            .collectLatest { idx ->
+                listState.scrollToItem(idx.coerceIn(0, items.lastIndex))
+            }
+    }
+
+    LaunchedEffect(bubbleChar, isDragging) {
+        if (isDragging && bubbleChar.isNotEmpty()) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
     }
 
     BoxWithConstraints(
@@ -1083,31 +1130,41 @@ private fun ExpressiveFastScroller(
                     onDragStart = { offset ->
                         isDragging = true
                         val trackPx = size.height.toFloat().coerceAtLeast(1f)
-                        dragFraction = (offset.y / trackPx).coerceIn(0f, 1f)
-                        val idx = (dragFraction * (items.size - 1)).roundToInt()
-                        scope.launch { listState.scrollToItem(idx) }
+                        val frac = (offset.y / trackPx).coerceIn(0f, 1f)
+                        dragFraction = frac
+                        dragTargetIndex = (frac * (items.size - 1)).roundToInt()
                     },
-                    onDragEnd = { isDragging = false },
-                    onDragCancel = { isDragging = false },
+                    onDragEnd = {
+                        isDragging = false
+                        dragTargetIndex = -1
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        dragTargetIndex = -1
+                    },
                     onVerticalDrag = { change, _ ->
                         change.consume()
                         val trackPx = size.height.toFloat().coerceAtLeast(1f)
-                        dragFraction = (change.position.y / trackPx).coerceIn(0f, 1f)
-                        val idx = (dragFraction * (items.size - 1)).roundToInt()
-                        scope.launch { listState.scrollToItem(idx) }
+                        val frac = (change.position.y / trackPx).coerceIn(0f, 1f)
+                        dragFraction = frac
+                        dragTargetIndex = (frac * (items.size - 1)).roundToInt()
                     }
                 )
             }
     ) {
         val trackHeightPx = with(density) { (maxHeight - thumbHeight).coerceAtLeast(1.dp).toPx() }
-        val offsetYPx = (activeFraction * trackHeightPx).roundToInt()
+        val bubbleOffsetXPx = with(density) { -44.dp.roundToPx() }
+        val thumbOffsetXPx = with(density) { -2.dp.roundToPx() }
 
-        // Floating index bubble while dragging
+        // Floating index bubble while dragging (offset read in layout phase -> zero drag recomposition)
         if (isDragging && bubbleChar.isNotEmpty()) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset { IntOffset(-with(density) { 44.dp.roundToPx() }, offsetYPx) }
+                    .offset {
+                        val frac = if (isDragging) dragFraction else listFractionState.value
+                        IntOffset(bubbleOffsetXPx, (frac * trackHeightPx).roundToInt())
+                    }
                     .size(48.dp),
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary,
@@ -1124,11 +1181,14 @@ private fun ExpressiveFastScroller(
             }
         }
 
-        // Draggable pill thumb
+        // Draggable pill thumb (offset read in layout phase -> locked 120 fps scrubbing)
         Surface(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .offset { IntOffset(-with(density) { 2.dp.roundToPx() }, offsetYPx) }
+                .offset {
+                    val frac = if (isDragging) dragFraction else listFractionState.value
+                    IntOffset(thumbOffsetXPx, (frac * trackHeightPx).roundToInt())
+                }
                 .width(thumbWidth)
                 .height(thumbHeight),
             shape = CircleShape,
@@ -2298,6 +2358,7 @@ private fun SettingsScreen(
     shizukuHasPermission: Boolean,
     accessibilityEnabled: Boolean,
     isMinimalIcon: Boolean,
+    iconThemeMode: IconThemeMode,
     appLanguage: AppLanguage,
     kbUpdatedAt: String,
     kbSyncStatus: String?,
@@ -2305,14 +2366,21 @@ private fun SettingsScreen(
     otaUrl: String,
     onOpenAccessibilitySettings: () -> Unit,
     onSwitchIconStyle: (Boolean) -> Unit,
+    onSwitchIconTheme: (IconThemeMode) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onRefreshShizuku: () -> Unit,
     onRestartGboard: () -> Unit,
     onSyncKb: (String) -> Unit,
-    onClearNotes: () -> Unit
+    onClearNotes: () -> Unit,
+    onPickProfileFile: (android.net.Uri) -> Unit
 ) {
     val palette = rememberSemanticPalette()
     var editableUrl by remember(otaUrl) { mutableStateOf(otaUrl) }
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onPickProfileFile(uri)
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -2486,6 +2554,24 @@ private fun SettingsScreen(
                             selected = isMinimalIcon,
                             onSelect = onSwitchIconStyle
                         )
+                        Spacer(Modifier.height(14.dp))
+                        Text(stringResource(R.string.icon_theme_title), style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(10.dp))
+                        ConnectedMorphButtonGroup(
+                            options = listOf(
+                                IconThemeMode.AUTO to stringResource(R.string.icon_theme_auto),
+                                IconThemeMode.LIGHT to stringResource(R.string.icon_theme_light),
+                                IconThemeMode.DARK to stringResource(R.string.icon_theme_dark)
+                            ),
+                            selected = iconThemeMode,
+                            onSelect = onSwitchIconTheme
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            stringResource(R.string.icon_theme_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -2564,5 +2650,194 @@ private fun SettingsScreen(
                 )
             }
         }
+        item {
+            ExpressiveGroupedItemSurface(index = 0, count = 1) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        stringResource(R.string.import_profile_title),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(R.string.import_profile_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    ExpressiveHeroActionButton(
+                        text = stringResource(R.string.import_profile_btn),
+                        onClick = {
+                            filePicker.launch(
+                                arrayOf(
+                                    "application/json",
+                                    "text/plain",
+                                    "text/*",
+                                    "*/*"
+                                )
+                            )
+                        },
+                        height = 48.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun ProfileImportPreviewDialog(
+    preview: ProfileImportPreview,
+    onToggleReplace: (Boolean) -> Unit,
+    onStageOnly: () -> Unit,
+    onApplyNow: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = rememberSemanticPalette()
+    val totalActions = preview.toSetOrUpdate.size + preview.toClearExtra.size
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(stringResource(R.string.import_dialog_title))
+                Text(
+                    text = preview.sourceName,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    stringResource(R.string.import_dialog_meta, preview.format.label, preview.entries.size),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    stringResource(
+                        R.string.import_dialog_stats,
+                        preview.toSetOrUpdate.size,
+                        preview.toClearExtra.size,
+                        preview.unchangedCount
+                    ),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                if (preview.skippedLines > 0) {
+                    Text(
+                        stringResource(R.string.import_dialog_skipped, preview.skippedLines),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                ConnectedMorphButtonGroup(
+                    options = listOf(
+                        false to stringResource(R.string.import_dialog_mode_merge),
+                        true to stringResource(R.string.import_dialog_mode_replace)
+                    ),
+                    selected = preview.replaceMode,
+                    onSelect = onToggleReplace
+                )
+
+                if (preview.warningFlags.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.cautionBg
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.import_dialog_warnings,
+                                preview.warningFlags.size,
+                                preview.warningFlags.take(5).joinToString(", ")
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.cautionFg,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+                if (preview.unknownFlags.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.dangerBg
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.import_dialog_unknown,
+                                preview.unknownFlags.size,
+                                preview.unknownFlags.take(5).joinToString(", ")
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.dangerFg,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+                if (totalActions == 0) {
+                    Text(
+                        stringResource(R.string.import_dialog_nothing),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.safeFg
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            (preview.toSetOrUpdate + preview.toClearExtra).take(8).forEach { act ->
+                                Text(
+                                    text = "${act.flagId} → ${act.newValue ?: "CLEAR"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (totalActions > 8) {
+                                Text(
+                                    text = "… +${totalActions - 8}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onApplyNow,
+                enabled = totalActions > 0
+            ) {
+                Text(stringResource(R.string.import_dialog_apply_now))
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.overlay_cancel_btn))
+                }
+                if (totalActions > 0) {
+                    OutlinedButton(onClick = onStageOnly) {
+                        Text(stringResource(R.string.import_dialog_stage_only))
+                    }
+                }
+            }
+        }
+    )
 }

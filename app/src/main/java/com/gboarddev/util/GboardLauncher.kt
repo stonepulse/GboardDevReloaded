@@ -40,7 +40,11 @@ object GboardLauncher {
         }
 
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or
-            if (noAnimation) Intent.FLAG_ACTIVITY_NO_ANIMATION else 0
+            if (noAnimation) {
+                Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
+                    Intent.FLAG_ACTIVITY_NO_HISTORY
+            } else 0
 
         val directIntent = Intent().apply {
             component = ComponentName(GboardDexParser.GBOARD_PACKAGE, SETTINGS_ACTIVITY)

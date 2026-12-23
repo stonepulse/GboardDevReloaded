@@ -1,8 +1,25 @@
 <resources>
+    <!-- Auto-Day / Light M3 Expressive high-contrast palette -->
     <color name="ic_launcher_bg">#FFFFFFFF</color>
-    <color name="ic_keyblock_start">#FF5C8BFF</color>
-    <color name="ic_keyblock_end">#FF3464E2</color>
-    <color name="ic_prompt_fg">#FFE8F0FF</color>
-    <color name="ic_space_bg">#FF7EA6FF</color>
-    <color name="ic_circle_btn">#FFD0E1FF</color>
+    <color name="ic_keyblock_start">#FF3B63F6</color>
+    <color name="ic_keyblock_end">#FF6338E8</color>
+    <color name="ic_prompt_fg">#FFFFFFFF</color>
+    <color name="ic_space_bg">#FF4F6AF5</color>
+    <color name="ic_circle_btn">#FFC9D5FF</color>
+
+    <!-- Explicit Light constants -->
+    <color name="ic_light_bg">#FFFFFFFF</color>
+    <color name="ic_light_keyblock_start">#FF3B63F6</color>
+    <color name="ic_light_keyblock_end">#FF6338E8</color>
+    <color name="ic_light_prompt_fg">#FFFFFFFF</color>
+    <color name="ic_light_space_bg">#FF4F6AF5</color>
+    <color name="ic_light_circle_btn">#FFC9D5FF</color>
+
+    <!-- Explicit Dark constants (neutral M3E charcoal, NO blue background) -->
+    <color name="ic_dark_bg">#FF14161A</color>
+    <color name="ic_dark_keyblock_start">#FF8CB4FF</color>
+    <color name="ic_dark_keyblock_end">#FFB392FF</color>
+    <color name="ic_dark_prompt_fg">#FF111318</color>
+    <color name="ic_dark_space_bg">#FF8CB4FF</color>
+    <color name="ic_dark_circle_btn">#FF3A4150</color>
 </resources>

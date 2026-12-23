@@ -1,8 +1,9 @@
 <resources>
-    <color name="ic_launcher_bg">#FF131B2E</color>
-    <color name="ic_keyblock_start">#FF85ACFF</color>
-    <color name="ic_keyblock_end">#FF507FF5</color>
-    <color name="ic_prompt_fg">#FFF3F7FF</color>
-    <color name="ic_space_bg">#FF6A94F8</color>
-    <color name="ic_circle_btn">#FFA8C4FF</color>
+    <!-- Auto-Night M3 Expressive neutral charcoal palette (NO blue background) -->
+    <color name="ic_launcher_bg">#FF14161A</color>
+    <color name="ic_keyblock_start">#FF8CB4FF</color>
+    <color name="ic_keyblock_end">#FFB392FF</color>
+    <color name="ic_prompt_fg">#FF111318</color>
+    <color name="ic_space_bg">#FF8CB4FF</color>
+    <color name="ic_circle_btn">#FF3A4150</color>
 </resources>

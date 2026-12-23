@@ -92,12 +92,60 @@ object CuratedKnowledgeBase {
         val warnings = mutableListOf<String>()
 
         val isRu = java.util.Locale.getDefault().language.equals("ru", ignoreCase = true)
+        val knownDeadOrIncompatible = mapOf(
+            "belka_ui" to ("только Android XR" to "Android XR only"),
+            "belka_rounded_keyboard" to ("только Android XR" to "Android XR only"),
+            "belka_background" to ("только Android XR" to "Android XR only"),
+            "open_quick_settings_from_settings_icon" to ("ломает кнопку настроек в 18.8.4" to "breaks Settings gear in 18.8.4"),
+            "enable_llm_based_grammar_checker" to ("защищён от переопределения (allowOverride=false)" to "read-only (allowOverride=false)"),
+            "free_cursor_trackpadlike" to ("прыгает в центр экрана без CursorAnchorInfo" to "falls back to screen center without CursorAnchorInfo"),
+            "super_insert" to ("не работает на экранной клавиатуре (нет Luzs)" to "unavailable on virtual keyboard (missing Luzs)"),
+            "super_insert_vk" to ("не работает на экранной клавиатуре (нет Luzs)" to "unavailable on virtual keyboard (missing Luzs)"),
+            "super_insert_enable_nesta_submenu" to ("зависит от вырезанного Super Insert" to "depends on removed Super Insert"),
+            "super_insert_nesta_results" to ("зависит от вырезанного Super Insert" to "depends on removed Super Insert"),
+            "super_insert_browsing_history_results" to ("зависит от вырезанного Super Insert" to "depends on removed Super Insert"),
+            "super_insert_enable_dynamic_multi_view" to ("зависит от вырезанного Super Insert" to "depends on removed Super Insert"),
+            "enable_muse" to ("заблокировано сервером (пустой API-ключ)" to "server-blocked (empty API key)"),
+            "enable_llm_prediction" to ("удалён из сборки 18.8.4" to "removed from 18.8.4")
+        )
+
         for (flag in flags) {
-            if (flag.layers.overrideValue != null) overridesCount++
+            val ovr = flag.layers.overrideValue
+            if (ovr != null) overridesCount++
             if (flag.layers.phenotypeValue != null) phenotypeCount++
 
+            // Lint known incompatible / XR-only / dead / broken overrides
+            if (ovr != null) {
+                val reason = knownDeadOrIncompatible[flag.id]
+                if (reason != null && ovr != "false") {
+                    warnings.add(
+                        if (isRu) "${flag.id}: ${reason.first}"
+                        else "${flag.id}: ${reason.second}"
+                    )
+                }
+                if (flag.id == "free_cursor_entry_grace_enabled" && ovr == "true") {
+                    warnings.add(
+                        if (isRu) "free_cursor_entry_grace_enabled=true включает задержку выхода 750/350 мс"
+                        else "free_cursor_entry_grace_enabled=true enables 750/350 ms exit grace delay"
+                    )
+                }
+                if (flag.id == "writing_tools_v2_prompt_download_language_code" && ovr.contains(",")) {
+                    warnings.add(
+                        if (isRu) "writing_tools_v2_prompt_download_language_code='$ovr' ломает загрузку промптов (нужно 'en')"
+                        else "writing_tools_v2_prompt_download_language_code='$ovr' breaks prompt downloads (use 'en')"
+                    )
+                }
+                val baseline = flag.layers.phenotypeValue ?: flag.layers.defaultValue
+                if (baseline != null && ovr == baseline) {
+                    warnings.add(
+                        if (isRu) "${flag.id}: избыточный override (совпадает с $baseline)"
+                        else "${flag.id}: redundant override (matches $baseline)"
+                    )
+                }
+            }
+
             // Check dependency consistency when user explicitly overrode a flag to true
-            if (flag.dependencies.isNotEmpty() && flag.layers.overrideValue == "true") {
+            if (flag.dependencies.isNotEmpty() && ovr == "true") {
                 for (dep in flag.dependencies) {
                     val parent = byId[dep.targetFlagId] ?: continue
                     if (!parent.activeValue.equals(dep.requiredValue, ignoreCase = true)) {

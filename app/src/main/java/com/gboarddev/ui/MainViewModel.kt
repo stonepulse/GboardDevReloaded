@@ -1,6 +1,8 @@
 package com.gboarddev.ui
 
 import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -24,15 +26,21 @@ import com.gboarddev.data.model.PopularFeature
 import com.gboarddev.data.model.TimeMachineSnapshot
 import com.gboarddev.util.AppLanguage
 import com.gboarddev.util.FlagApplier
+import com.gboarddev.util.FlagProfileImporter
 import com.gboarddev.util.IconStyleHelper
+import com.gboarddev.util.IconThemeMode
+import com.gboarddev.util.ParsedProfileResult
+import com.gboarddev.util.ProfileImportPreview
 import com.gboarddev.util.LanguageHelper
 import com.gboarddev.util.ShizukuActionResult
 import com.gboarddev.util.ShizukuHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -86,6 +94,8 @@ data class MainUiState(
     val shizukuHasPermission: Boolean = false,
     val accessibilityEnabled: Boolean = false,
     val isMinimalIcon: Boolean = false,
+    val iconThemeMode: IconThemeMode = IconThemeMode.AUTO,
+    val profileImportPreview: ProfileImportPreview? = null,
     val playgroundText: String = ""
 )
 
@@ -203,7 +213,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     shizukuAvailable = ShizukuHelper.isAvailable(),
                     shizukuHasPermission = ShizukuHelper.hasPermission(),
                     accessibilityEnabled = FlagApplier.isAccessibilityEnabled(ctx),
-                    isMinimalIcon = IconStyleHelper.isMinimalEnabled(ctx),
+                    isMinimalIcon = IconStyleHelper.getCurrentConfig(ctx).first,
+                    iconThemeMode = IconStyleHelper.getCurrentConfig(ctx).second,
                     appLanguage = LanguageHelper.getCurrentLanguage(ctx)
                 )
             }
@@ -450,8 +461,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun switchIconStyle(minimal: Boolean) {
-        IconStyleHelper.setIconStyle(getApplication(), minimal)
+        val theme = _uiState.value.iconThemeMode
+        IconStyleHelper.setIconConfig(getApplication(), minimal = minimal, themeMode = theme)
         _uiState.update { it.copy(isMinimalIcon = minimal) }
+    }
+
+    fun switchIconTheme(themeMode: IconThemeMode) {
+        val minimal = _uiState.value.isMinimalIcon
+        IconStyleHelper.setIconConfig(getApplication(), minimal = minimal, themeMode = themeMode)
+        _uiState.update { it.copy(iconThemeMode = themeMode) }
     }
 
     fun clearAllUserNotes() {
@@ -533,6 +551,107 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val found = _uiState.value.allFlags.find { it.id == flagId }
         if (found != null) {
             _uiState.update { it.copy(activeFlagDetail = found) }
+        }
+    }
+
+    private var lastParsedProfile: ParsedProfileResult? = null
+    private var lastParsedProfileName: String = ""
+
+    fun onProfileFilePicked(uri: Uri) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    var displayName = uri.lastPathSegment.orEmpty().substringAfterLast('/')
+                    ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            displayName = c.getString(0) ?: displayName
+                        }
+                    }
+                    val text = ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("Unable to open file")
+                    displayName.ifBlank { "profile" } to FlagProfileImporter.parse(text, displayName).getOrThrow()
+                }
+            }
+            loaded.onSuccess { (name, parsed) ->
+                lastParsedProfile = parsed
+                lastParsedProfileName = name
+                val preview = FlagProfileImporter.buildPreview(
+                    sourceName = name,
+                    parsed = parsed,
+                    liveFlags = _uiState.value.allFlags,
+                    replaceMode = false
+                )
+                _uiState.update { it.copy(profileImportPreview = preview) }
+            }.onFailure { err ->
+                Toast.makeText(
+                    ctx,
+                    ctx.getString(R.string.import_error_toast, err.message ?: "unknown"),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    fun setProfileImportReplaceMode(replaceMode: Boolean) {
+        val parsed = lastParsedProfile ?: return
+        val preview = FlagProfileImporter.buildPreview(
+            sourceName = lastParsedProfileName,
+            parsed = parsed,
+            liveFlags = _uiState.value.allFlags,
+            replaceMode = replaceMode
+        )
+        _uiState.update { it.copy(profileImportPreview = preview) }
+    }
+
+    fun dismissProfileImportPreview() {
+        lastParsedProfile = null
+        lastParsedProfileName = ""
+        _uiState.update { it.copy(profileImportPreview = null) }
+    }
+
+    fun stageImportedProfile(preview: ProfileImportPreview) {
+        val combined = preview.toSetOrUpdate + preview.toClearExtra
+        if (combined.isEmpty()) {
+            dismissProfileImportPreview()
+            return
+        }
+        val merged = _uiState.value.pendingActions.toMutableList()
+        for (act in combined) {
+            val idx = merged.indexOfFirst { it.flagId == act.flagId }
+            if (idx >= 0) merged[idx] = act else merged.add(act)
+        }
+        dismissProfileImportPreview()
+        _uiState.update { it.copy(pendingActions = merged, isReviewDialogVisible = true) }
+    }
+
+    fun applyImportedProfileNow(preview: ProfileImportPreview) {
+        val combined = preview.toSetOrUpdate + preview.toClearExtra
+        dismissProfileImportPreview()
+        if (combined.isEmpty()) return
+        val state = _uiState.value
+        val ctx = getApplication<Application>()
+        val isRu = Locale.getDefault().language.equals("ru", ignoreCase = true)
+        val currentOverrides = state.allFlags
+            .mapNotNull { f -> f.layers.overrideValue?.let { f.id to it } }
+            .toMap()
+        val timeFmt = SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault()).format(Date())
+        val autoTitle = if (isRu) "Перед импортом (${preview.sourceName}) • $timeFmt"
+        else "Before import (${preview.sourceName}) • $timeFmt"
+        val updatedTm = timeMachine.createSnapshot(
+            title = autoTitle,
+            gboardVersion = state.gboardVersionName,
+            isAutoBeforeApply = true,
+            triggerSummary = "${preview.format.label} • ${combined.size} ops",
+            currentOverrides = currentOverrides
+        )
+        _uiState.update { it.copy(timeMachineSnapshots = updatedTm, isReviewDialogVisible = false) }
+        val startedAuto = FlagApplier.executeBatch(ctx, combined) {
+            markAppliedAndRefresh()
+        }
+        if (!startedAuto) {
+            markAppliedHighlightOnly()
         }
     }
 

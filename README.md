@@ -114,7 +114,7 @@ Choose between two styles and switch between **Auto** (follows system day/night 
 - **No root required:** Keeps your stock Gboard and system untouched.
 - **Clear descriptions and presets:** Flags are grouped into 8 categories with explanations, risk labels, linked dependencies, phone-ready feature sets, and automatic checks for incompatible options.
 - **Smooth navigation:** Long flag lists scroll smoothly with a side scrollbar and full wrapping flag names.
-- **Confirmed applying:** Queue changes, review them before running, watch a clear progress screen with a recent actions list, and get automatic confirmation that changes took effect without leaving Gboard settings open in the background.
+- **Confirmed applying:** Queue changes, review them before running, watch a clear progress screen with a recent actions list, and get automatic confirmation that changes took effect without leaving Gboard settings open in the background. Hands-free applying stays off in the background and activates only while applying changes.
 - **Safe rollback with Time Machine:** Saves a backup before every change so you can revert mistakes or return to defaults in a few taps.
 - **Profile import and export:** Import and apply flag profiles from JSON or TXT files right in Settings, with a preview, compatibility warnings, and an automatic backup before applying.
 - **Track Gboard updates:** See added and changed flags after updates, and keep a personal watchlist.

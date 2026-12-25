@@ -20,6 +20,7 @@
     <string name="status_offline_cache">Оффлайн-база • %1$d флагов (включи Shizuku для живых OVERRIDE)</string>
     <string name="review_modal_title">Подтверждение изменений (%1$d)</string>
     <string name="review_method_auto">Способ: бесшовная шторка + прямой FlagEditor (Accessibility) + авто-снимок Time Machine + перезапуск Gboard (Shizuku)</string>
+    <string name="review_method_ondemand">Способ: авто-применение по требованию (включается через Shizuku только на время записи и сразу отключается) + снимок Time Machine</string>
     <string name="review_method_manual">Способ: Вручную (Accessibility выключен — откроет FlagEditor и скопирует флаг; включите службу в Настройках для авто-применения)</string>
     <string name="review_confirm_btn">Снять снэпшот и применить</string>
     <string name="review_clear_queue">Очистить очередь</string>
@@ -104,6 +105,7 @@
     <string name="pending_arrow">Ожидает: %1$s → %2$s</string>
     <string name="a11y_service_label">Gboard Dev Reloaded (Авто-применение)</string>
     <string name="a11y_service_desc">Автоматически вносит и удаляет OVERRIDE в FlagEditorFragment Gboard без Root.</string>
+    <string name="a11y_ondemand_desc" formatted="false">Выключено в фоне (0% нагрузки). Включается автоматически через Shizuku только на время применения флагов и сразу отключается.</string>
     <string name="a11y_section_title">Авто-применение (без Root)</string>
     <string name="a11y_open_settings">Включить в Спец. возможностях</string>
     <string name="copy">Копировать</string>
@@ -142,6 +144,8 @@
     <string name="search_scope_both">Название + описание</string>
     <string name="search_scope_name_only">Только название</string>
     <string name="status_connected">Подключено</string>
+    <string name="status_connected_idle">Подключено (сон в простое)</string>
+    <string name="status_on_demand" formatted="false">По требованию (0% в фоне)</string>
     <string name="status_disconnected">Не активно</string>
     <string name="overlay_title_applying">Применение флагов Gboard</string>
     <string name="overlay_step_counter">%1$d из %2$d</string>

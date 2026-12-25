@@ -20,6 +20,7 @@
     <string name="status_offline_cache">Offline base • %1$d flags (enable Shizuku for live overrides)</string>
     <string name="review_modal_title">Confirm Flag Changes (%1$d)</string>
     <string name="review_method_auto">Method: Seamless overlay + direct FlagEditor (Accessibility) + Time Machine snapshot + Shizuku Gboard restart</string>
+    <string name="review_method_ondemand">Method: On-demand Auto-Apply (activates via Shizuku only during apply, then disables itself) + Time Machine snapshot</string>
     <string name="review_method_manual">Method: Manual (Accessibility is off — opens FlagEditor &amp; copies flag name; enable Accessibility in Settings for auto-apply)</string>
     <string name="review_confirm_btn">Snapshot &amp; Apply</string>
     <string name="review_clear_queue">Clear queue</string>
@@ -104,6 +105,7 @@
     <string name="pending_arrow">Pending: %1$s → %2$s</string>
     <string name="a11y_service_label">Gboard Dev Reloaded Auto-Apply</string>
     <string name="a11y_service_desc">Automates Gboard FlagEditorFragment edits and override deletions without root.</string>
+    <string name="a11y_ondemand_desc" formatted="false">Stays off in the background (0% overhead). Activates automatically via Shizuku only while applying flags and disables itself right after.</string>
     <string name="a11y_section_title">Auto-Apply (Non-Root)</string>
     <string name="a11y_open_settings">Enable in Accessibility</string>
     <string name="copy">Copy</string>
@@ -142,6 +144,8 @@
     <string name="search_scope_both">Name + Description</string>
     <string name="search_scope_name_only">Flag name only</string>
     <string name="status_connected">Connected</string>
+    <string name="status_connected_idle">Connected (idle sleep)</string>
+    <string name="status_on_demand" formatted="false">On-demand (0% idle)</string>
     <string name="status_disconnected">Not connected</string>
     <string name="overlay_title_applying">Applying Gboard flags</string>
     <string name="overlay_step_counter">%1$d of %2$d</string>

@@ -337,7 +337,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             delay(150L)
             refreshAll(showLoader = false)
             delay(4000L)
-            _uiState.update { it.copy(justAppliedHighlight = false) }
+            _uiState.update {
+                it.copy(
+                    justAppliedHighlight = false,
+                    accessibilityEnabled = FlagApplier.isAccessibilityEnabled(getApplication())
+                )
+            }
         }
     }
 

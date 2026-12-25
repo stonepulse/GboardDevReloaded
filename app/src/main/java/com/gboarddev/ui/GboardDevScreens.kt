@@ -748,15 +748,20 @@ private fun ApplyReviewDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val shizukuReady = state.shizukuAvailable && state.shizukuHasPermission
+                val canAuto = state.accessibilityEnabled || shizukuReady
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = if (state.accessibilityEnabled) palette.safeBg else palette.cautionBg
+                    color = if (canAuto) palette.safeBg else palette.cautionBg
                 ) {
                     Text(
-                        text = if (state.accessibilityEnabled) stringResource(R.string.review_method_auto)
-                        else stringResource(R.string.review_method_manual),
+                        text = when {
+                            state.accessibilityEnabled -> stringResource(R.string.review_method_auto)
+                            shizukuReady -> stringResource(R.string.review_method_ondemand)
+                            else -> stringResource(R.string.review_method_manual)
+                        },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (state.accessibilityEnabled) palette.safeFg else palette.cautionFg,
+                        color = if (canAuto) palette.safeFg else palette.cautionFg,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -2392,6 +2397,8 @@ private fun SettingsScreen(
         }
         item {
             // Services group (outer=24dp, inner=4dp)
+            val shizukuConnected = shizukuAvailable && shizukuHasPermission
+            val autoReady = accessibilityEnabled || shizukuConnected
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 ExpressiveGroupedItemSurface(index = 0, count = 2) {
                     Column(modifier = Modifier.padding(16.dp)) {
@@ -2407,20 +2414,24 @@ private fun SettingsScreen(
                             )
                             Surface(
                                 shape = RoundedCornerShape(M3ETokens.CornerSmall),
-                                color = if (accessibilityEnabled) palette.safeBg else palette.dangerBg
+                                color = if (autoReady) palette.safeBg else palette.dangerBg
                             ) {
                                 Text(
-                                    text = "● " + if (accessibilityEnabled) stringResource(R.string.status_connected)
-                                    else stringResource(R.string.status_disconnected),
+                                    text = "● " + when {
+                                        accessibilityEnabled -> stringResource(R.string.status_connected_idle)
+                                        shizukuConnected -> stringResource(R.string.status_on_demand)
+                                        else -> stringResource(R.string.status_disconnected)
+                                    },
                                     style = LocalM3EEmphasizedTypography.current.labelMediumEmphasized,
-                                    color = if (accessibilityEnabled) palette.safeFg else palette.dangerFg,
+                                    color = if (autoReady) palette.safeFg else palette.dangerFg,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            stringResource(R.string.a11y_service_desc),
+                            if (!accessibilityEnabled && shizukuConnected) stringResource(R.string.a11y_ondemand_desc)
+                            else stringResource(R.string.a11y_service_desc),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2439,16 +2450,15 @@ private fun SettingsScreen(
                                 text = stringResource(R.string.a11y_open_settings),
                                 onClick = onOpenAccessibilitySettings,
                                 height = 46.dp,
-                                containerColor = if (!accessibilityEnabled) MaterialTheme.colorScheme.primary
+                                containerColor = if (!autoReady) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = if (!accessibilityEnabled) MaterialTheme.colorScheme.onPrimary
+                                contentColor = if (!autoReady) MaterialTheme.colorScheme.onPrimary
                                 else MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.weight(1f)
                             )
                         }
                     }
                 }
-                val shizukuConnected = shizukuAvailable && shizukuHasPermission
                 ExpressiveGroupedItemSurface(index = 1, count = 2) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(

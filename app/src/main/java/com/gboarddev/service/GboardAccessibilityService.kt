@@ -1,6 +1,7 @@
 package com.gboarddev.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -14,6 +15,7 @@ import com.gboarddev.data.dex.GboardDexParser
 import com.gboarddev.data.dex.ShizukuFlagReader
 import com.gboarddev.data.model.PendingFlagAction
 import com.gboarddev.util.FlagApplier
+import com.gboarddev.util.GboardLauncher
 import com.gboarddev.util.ShizukuHelper
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.Executors
@@ -40,9 +42,15 @@ class GboardAccessibilityService : AccessibilityService() {
     private var lastActionAt: Long = 0L
     private var editClickedAt: Long = 0L
     private var isFinishing = false
+    private var autoDisableAfterBatch = false
     private val executedActions = mutableListOf<PendingFlagAction>()
 
     private val watchdogRunnable = Runnable { processCurrentWindow() }
+    private val orphanDisableRunnable = Runnable {
+        if (autoDisableAfterBatch && !isFinishing && FlagApplier.peekTask() == null) {
+            finalizeOnDemandDisable()
+        }
+    }
 
     private enum class Stage {
         NAVIGATE_TO_EDITOR,
@@ -59,15 +67,71 @@ class GboardAccessibilityService : AccessibilityService() {
         private val REGEX_META = Regex("""([\\.\^$|?*+()\[\]{}])""")
     }
 
+    private fun enterActiveMode() {
+        runCatching {
+            val info = serviceInfo ?: return
+            info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            info.flags = AccessibilityServiceInfo.DEFAULT or
+                AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            info.notificationTimeout = 30L
+            info.packageNames = arrayOf(GboardDexParser.GBOARD_PACKAGE)
+            serviceInfo = info
+            Log.d(TAG, "Entered ACTIVE mode")
+        }
+    }
+
+    private fun enterIdleMode() {
+        runCatching {
+            val info = serviceInfo ?: return
+            info.eventTypes = 0
+            info.flags = 0
+            info.notificationTimeout = 0L
+            info.packageNames = arrayOf(GboardDexParser.GBOARD_PACKAGE)
+            serviceInfo = info
+            Log.d(TAG, "Entered IDLE sleep mode (events=0, flags=0)")
+        }
+    }
+
+    private fun finalizeOnDemandDisable() {
+        handler.removeCallbacks(orphanDisableRunnable)
+        enterIdleMode()
+        if (autoDisableAfterBatch) {
+            autoDisableAfterBatch = false
+            FlagApplier.disableServiceAfterBatch = false
+            Log.d(TAG, "Auto-disabling on-demand AccessibilityService via disableSelf()")
+            runCatching { disableSelf() }
+        }
+    }
+
+    private fun beginBatch(total: Int, first: PendingFlagAction) {
+        handler.removeCallbacks(orphanDisableRunnable)
+        isFinishing = false
+        synchronized(executedActions) { executedActions.clear() }
+        resetActionState()
+        autoDisableAfterBatch = FlagApplier.disableServiceAfterBatch
+        enterActiveMode()
+        Log.d(TAG, "Batch started: total=$total first=${first.flagId} -> ${first.newValue ?: "CLEAR"} autoDisable=$autoDisableAfterBatch")
+        overlay.show(total, first, onCancel = { cancelBatch() })
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        FlagApplier.isServiceConnected = true
+        FlagApplier.cancelOnDemandTimeout()
         overlay = ApplyingOverlayController(this)
         FlagApplier.onBatchStartedHook = { total, first ->
-            isFinishing = false
-            synchronized(executedActions) { executedActions.clear() }
-            resetActionState()
-            Log.d(TAG, "Batch started: total=$total first=${first.flagId} -> ${first.newValue ?: "CLEAR"}")
-            overlay.show(total, first, onCancel = { cancelBatch() })
+            beginBatch(total, first)
+        }
+        val pending = FlagApplier.peekTask()
+        if (pending != null) {
+            beginBatch(FlagApplier.totalTasksInBatch.coerceAtLeast(1), pending)
+            GboardLauncher.openFlagEditor(applicationContext, null, noAnimation = true)
+            handler.postDelayed(orphanDisableRunnable, TASK_TIMEOUT_MS + 3_000L)
+        } else {
+            autoDisableAfterBatch = false
+            enterIdleMode()
         }
     }
 
@@ -357,6 +421,7 @@ class GboardAccessibilityService : AccessibilityService() {
         resetActionState()
 
         val hasShizuku = ShizukuHelper.isAvailable() && ShizukuHelper.hasPermission()
+        enterIdleMode()
         overlay.showRestarting()
 
         bgExecutor.execute {
@@ -433,6 +498,7 @@ class GboardAccessibilityService : AccessibilityService() {
                         onDismiss = {
                             overlay.hide()
                             isFinishing = false
+                            finalizeOnDemandDisable()
                         }
                     )
                 }
@@ -450,6 +516,7 @@ class GboardAccessibilityService : AccessibilityService() {
                             onDismiss = {
                                 overlay.hide()
                                 isFinishing = false
+                                finalizeOnDemandDisable()
                             }
                         )
                     }, 60L)
@@ -467,7 +534,10 @@ class GboardAccessibilityService : AccessibilityService() {
         resetActionState()
         overlay.hide()
         performGlobalAction(GLOBAL_ACTION_BACK)
-        handler.postDelayed({ bringAppToFront() }, 60L)
+        handler.postDelayed({
+            bringAppToFront()
+            finalizeOnDemandDisable()
+        }, 60L)
         callback?.invoke()
     }
 
@@ -479,7 +549,10 @@ class GboardAccessibilityService : AccessibilityService() {
         overlay.hide()
         Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
         performGlobalAction(GLOBAL_ACTION_BACK)
-        handler.postDelayed({ bringAppToFront() }, 60L)
+        handler.postDelayed({
+            bringAppToFront()
+            finalizeOnDemandDisable()
+        }, 60L)
     }
 
     private fun bringAppToFront() {
@@ -607,12 +680,16 @@ class GboardAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         handler.removeCallbacks(watchdogRunnable)
+        handler.removeCallbacks(orphanDisableRunnable)
         FlagApplier.clearQueue()
         resetActionState()
+        enterIdleMode()
         if (::overlay.isInitialized) overlay.hide()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        handler.removeCallbacks(orphanDisableRunnable)
+        FlagApplier.isServiceConnected = false
         FlagApplier.onBatchStartedHook = null
         if (::overlay.isInitialized) overlay.hide()
         return super.onUnbind(intent)
@@ -620,6 +697,8 @@ class GboardAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(watchdogRunnable)
+        handler.removeCallbacks(orphanDisableRunnable)
+        FlagApplier.isServiceConnected = false
         FlagApplier.onBatchStartedHook = null
         if (::overlay.isInitialized) overlay.hide()
         bgExecutor.shutdownNow()

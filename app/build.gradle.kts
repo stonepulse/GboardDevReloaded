@@ -21,8 +21,8 @@ android {
         applicationId = "com.gboarddev.next"
         minSdk = 32
         targetSdk = 36
-        versionCode = 252
-        versionName = "2.5.2"
+        versionCode = 253
+        versionName = "2.5.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -52,6 +52,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            vcsInfo {
+                include = false
+            }
             signingConfigs.findByName("release")?.let { signingConfig = it }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

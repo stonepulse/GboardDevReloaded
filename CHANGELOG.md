@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.5.3
+
+- Auto-apply now stays completely off in the background, activating only while applying changes and shutting down right afterward.
+- When kept enabled manually, the helper sleeps with zero event traffic while idle.
+- Cleaned up string formatting and removed remaining build revision metadata from the APK.
+
 ## v2.5.2
 
 - Fixed a compatibility issue when reading installed Gboard info on Android 12L.
